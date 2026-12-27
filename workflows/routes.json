@@ -1,6 +1,6 @@
 {
   "design": ["make", "create", "model", "design", "redesign", "modify", "resize", "change", "build", "draw", "cad", "bracket", "holder", "enclosure", "block"],
-  "fit": ["fit", "clearance", "tolerance", "hole", "holes", "pin", "screw", "screws", "insert", "hinge", "lid", "snap", "thread", "joint", "connector", "slides", "tight", "loose", "mate"],
+  "fit": ["fit", "clearance", "tolerance", "hole", "holes", "pin", "screw", "screws", "insert", "hinge", "lid", "snap", "thread", "joint", "connector", "slides", "tight", "loose", "mate", "mating", "interlock", "interlocking", "interlocked", "dovetail", "slot", "pressfit", "sliding", "clip", "latch", "mesh together", "slide into"],
   "print": ["print", "printing", "printable", "slice", "slicing", "plate", "bambu", "3mf", "orientation", "support", "supports", "filament", "prototype", "infill", "nozzle", "settings"],
   "review": ["review", "audit", "second opinion", "another ai", "check", "inspect", "verify", "critique"]
 }
