@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -35,8 +36,14 @@ class RunTests(unittest.TestCase):
             cli('slice', '--source-note', 'updated')
             cli('status')
             latest, = set((project / 'outputs').glob('*/slice.3mf')) - {plate}
-            latest.with_name('run.json').write_text('{}')
+            latest_record = latest.with_name("run.json").read_bytes()
+            partial = json.loads(latest_record)
+            del partial["source_note"]
+            latest.with_name('run.json').write_text(json.dumps(partial))
             cli('status', ok=False)
             studio.write_text('#!/bin/sh\nexit 1\n')
             cli('slice', '--source-note', 'failed', ok=False)
+            cli('status', ok=False)
+            latest.with_name('run.json').write_bytes(latest_record)
+            cli('verify', latest, ok=False)
             cli('status', ok=False)

@@ -7,11 +7,12 @@ python3 -m core new ../Projects/clip "Make a clip with a sliding joint"
 python3 -m core plan ../Projects/clip
 python3 -m core search clearance
 ```
-Keep work outside the checkout. Save source files and slicer presets in the new project's inputs/ folder. Update project.json with design decisions. After slicing in Bambu Studio, save a single sliced project as outputs/clip.3mf and run
+Keep work outside the checkout. Save source files and slicer presets in the new project's inputs/ folder. Update project.json with design decisions. Regenerate the model and save a configured single-plate Bambu project as inputs/project.3mf. Describe the actual source in the note.
 ```sh
-python3 -m core verify ../Projects/clip ../Projects/clip/outputs/clip.3mf
+python3 -m core slice ../Projects/clip --source-note "Regenerated from clip.py and checked dimensions"
 python3 -m core status ../Projects/clip
 ```
+Set BAMBU_STUDIO to the executable outside the standard Mac location. Use `python3 -m core verify PROJECT PLATE` with the printed output path to recheck a current run. Earlier manual slices need a new run.
 A nonzero exit means the check did not pass. See [verification limits](docs/verification.md).
 
 ## Map

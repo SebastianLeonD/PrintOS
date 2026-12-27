@@ -75,6 +75,7 @@ def main():
         return
     profile = ROOT / "profiles" / (config["profile"] + ".json")
     report = p / "verification.json"
+    latest = p / "latest.json"
     if args.command == "slice":
         source = p / "inputs/project.3mf"
         if not source.is_file() or not args.source_note:
@@ -91,6 +92,7 @@ def main():
                        decisions=config.get("decisions", []), state="pending")
         record = folder / "run.json"
         save(record, receipt)
+        save(latest, {"pending": str(folder)})
         save(report, {"pending": str(folder)})
         try:
             receipt["studio_sha256"] = digest(studio)
@@ -104,6 +106,9 @@ def main():
             save(record, dict(receipt, state="failed", reason=str(exc)))
             raise SystemExit(f"Slice failed: {exc}. See {folder}")
         save(record, dict(receipt, state="sliced"))
+        if read(latest).get("pending") != str(folder):
+            raise SystemExit("Superseded by another run")
+        save(latest, {"plate": receipt["plate"], "receipt": digest(record)})
         args.plate = plate
     if args.command == "status":
         if not report.exists():
@@ -128,14 +133,17 @@ def main():
     errors = check(plate, read(profile))
     record = plate.parent / "run.json"
     run = read(record) if record.is_file() else {}
-    matched = (run.get("state") == "sliced" and run.get("inputs") == before
+    current = read(latest) if latest.exists() else {}
+    matched = (current.get("plate") == str(plate.relative_to(p))
+               and record.is_file() and current.get("receipt") == digest(record)
+               and run.get("state") == "sliced" and run.get("inputs") == before
                and run.get("plate") == str(plate.relative_to(p))
                and run.get("sha256") == checksum)
     if not matched:
         errors.append("Missing or stale run evidence. Run slice on the current configured project.")
     if before != snapshot(p, profile) or digest(plate) != checksum:
         raise SystemExit("Files changed during verification")
-    if args.command != "status":
+    if args.command != "status" and (matched or not latest.exists()):
         result = dict(inputs=before, plate=str(plate.relative_to(p)),
                       sha256=checksum, errors=errors)
         save(report, result)
