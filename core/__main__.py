@@ -1,5 +1,6 @@
 """PrintOS: prepare a 3D print so that the file, its checks and its record always agree."""
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -24,7 +25,6 @@ from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
 DECIDE = ("wall_loops", "sparse_infill_density", "enable_support")
-DRAWN = {".py", ".stl", ".step", ".stp", ".3mf", ".glb", ".dxf", ".xbf", ".svg", ".png", ".gif", ".mp4", ".json"}
 POSES = [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (180, 0, 0), (0, 90, 0), (0, -90, 0)]
 
 
@@ -58,13 +58,14 @@ def load(project):
         return (isinstance(size, dict) and set(size) <= {"what", "mm", "along", "at", "in", "model", "within"}
                 and isinstance(size.get("what"), str) and size.get("along") in ("X", "Y", "Z")
                 and all(type(v) in (int, float) and 0 < v < 1e4 for v in (size.get("mm"), size.get("within", 0.1)))
+                and ("within" not in size or size["within"] <= size["mm"] / 2)
                 and ("at" not in size or isinstance(size["at"], list) and len(size["at"]) == 3
                      and all(type(v) in (int, float) and abs(v) < 1e4 for v in size["at"]))
                 and size.get("in", "gap") in ("gap", "plastic")
                 and (size.get("model") is None or isinstance(size["model"], str) and size["model"].lower().endswith(".stl")))
     if not isinstance(config.get("sizes", []), list) or not all(map(asked, config.get("sizes", []))):
         raise ValueError('sizes in project.json must be a list such as [{"what": "hole for the pin", "mm": 8.2, "along": "X", '
-                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be an .stl file. See skills/design/SKILL.md')
+                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be an .stl file, and "within" at most half of "mm". See skills/design/SKILL.md')
     kinds = {"wall_loops": r"\d+", "sparse_infill_density": r"\d+(\.\d+)?%", "enable_support": r"[01]"}
     examples = {"wall_loops": "a whole number", "sparse_infill_density": 'a percentage, such as "15%"', "enable_support": "true or false"}
     for key, value in config["settings"].items():
@@ -123,10 +124,17 @@ def record(folder):
     return read(path) if path.exists() else dict(date="", why="stopped before it began", state="unfinished")
 
 
-def log(project, **event):
+@contextlib.contextmanager
+def alone(project):
+    """Let no other command change this project's records meanwhile. Never use one inside another: it would wait for itself."""
     with (project / ".log.lock").open("w") as lock:
-        if fcntl:  # two commands at once would each write back what they read, and one entry would be gone
+        if fcntl:
             fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def log(project, **event):
+    with alone(project):  # two at once would each write back what they read, and one entry would be gone
         events = history(project) + [dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", **event)]
         save(project / "log.json", events)
 
@@ -196,6 +204,12 @@ def build(project, config, folder):
     return models
 
 
+def printed(folder, config, size):
+    """Whether a size is measured on a model that is printed, however its name is written."""
+    name = size.get("model") or config["models"][0]
+    return any((folder / name).samefile(folder / model) for model in config["models"])
+
+
 def measure(config, source):
     """Measure the finished models where project.json says, and refuse if one is not what was asked for."""
     lines, wrong = [], []
@@ -208,7 +222,7 @@ def measure(config, source):
             points = stl.read(source / name)
             found, kind = stl.across(points, axis, size["at"]) if "at" in size else (stl.size(points)[axis], "whole model")
             line = f"{size['what']}: asked {size['mm']} mm, measured {found:.2f} mm along {size['along']} ({kind})"
-            line += "" if name in config["models"] else f", in {name}, which is not printed"
+            line += "" if printed(source, config, size) else f", in {name}, which is not printed"
             good = abs(found - size["mm"]) <= size.get("within", 0.1) + 1e-6
             if "at" in size and size.get("in") != kind:
                 good = False
@@ -238,17 +252,12 @@ def slice_run(project, config, why):
         if config["settings"].get(key) is None:
             raise ValueError(f"Decide {key} under settings in project.json first. See skills/print/SKILL.md")
     before = snapshot(project, config)
-    number = int(runs(project)[-1].name[4:]) if runs(project) else 0
-    while True:
-        number += 1
-        folder = project / "runs" / f"run-{number:04d}"
-        try:
-            folder.mkdir(parents=True)
-            break
-        except FileExistsError:
-            continue
     run = dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", why=why, state="unfinished", inputs=before)
-    save(folder / "run.json", run)
+    with alone(project):  # so a handover of an older run is either finished, or sees this one
+        number = int(runs(project)[-1].name[4:]) + 1 if runs(project) else 1
+        folder = project / "runs" / f"run-{number:04d}"
+        folder.mkdir(parents=True)
+        save(folder / "run.json", run)
     report(project, config)  # so the page never shows the older run as current if this one is stopped
     try:
         presets, want = slicer.configure(before["profile"], config["settings"])
@@ -365,10 +374,10 @@ def ready(project, config, target, reason):
     folder, stale, problems = status(project, config)
     if stale:
         raise ValueError("\n".join(stale))
-    if target.suffix != ".3mf" or not target.parent.is_dir() or target.is_relative_to(project):
-        raise ValueError("Give a .3mf name in an existing folder outside the project")
-    if not config.get("sizes"):
-        raise ValueError("Nobody wrote down a size, so nothing shows that this is what was asked for. Put every size the owner "
+    if target.suffix != ".3mf" or not target.parent.is_dir() or target.is_relative_to(project) or target.is_relative_to(ROOT):
+        raise ValueError("Give a .3mf name in an existing folder outside the project and outside PrintOS, which is public")
+    if not any(printed(folder / "source", config, size) for size in config.get("sizes", [])):
+        raise ValueError("Nobody wrote down a size of what is printed, so nothing shows that this is what was asked for. Put every size the owner "
                          "named or that must fit under sizes in project.json, then slice again. See skills/design/SKILL.md")
     if problems:
         if not reason:
@@ -379,18 +388,20 @@ def ready(project, config, target, reason):
             raise ValueError("Something changed while the owner was deciding. Run status and ask again")
         log(project, kind="override", run=folder.name, text=f"{reason} | " + "; ".join(problems))
     copy = target.with_name(f".{target.name}.{os.getpid()}.new")  # its own name, so two at once cannot mix
-    shutil.copyfile(folder / "slice.3mf", copy)
-    if digest(copy) != read(folder / "run.json")["sha256"]:
-        copy.unlink()
-        raise ValueError("The copy came out different. Try again")
-    if status(project, load(project)) != (folder, [], problems):
-        copy.unlink()
-        raise ValueError("Something changed while the file was being copied. Run status and try again")
-    if target.exists() and digest(target) != digest(copy):
-        kept = project / "replaced"
-        kept.mkdir(exist_ok=True)
-        shutil.copy2(target, kept / f"{datetime.now():%Y%m%d-%H%M%S-%f} {target.name}")
-    copy.replace(target)
+    try:
+        shutil.copyfile(folder / "slice.3mf", copy)
+        if digest(copy) != read(folder / "run.json")["sha256"]:
+            raise ValueError("The copy came out different. Try again")
+        with alone(project):
+            if status(project, load(project)) != (folder, [], problems):
+                raise ValueError("Something changed while the file was being copied. Run status and try again")
+            if target.exists() and digest(target) != digest(copy):
+                kept = project / "replaced"
+                kept.mkdir(exist_ok=True)
+                shutil.copy2(target, kept / f"{datetime.now():%Y%m%d-%H%M%S-%f} {target.name}")
+            copy.replace(target)
+    finally:
+        copy.unlink(missing_ok=True)
     log(project, kind="ready", run=folder.name, text=target.name)
     print(f"Copied to {target}. Nothing was sent to the printer.")
     print("\n".join(summary(record(folder))))
@@ -465,8 +476,9 @@ def test_strength(project, config, step, study, limits):
     results, beside = strength.compare(out, dict.fromkeys([now, *POSES]), limits)
     for path in out.glob("ccx.*"):
         path.unlink()  # tens of megabytes, and made again in seconds
-    shutil.rmtree(kept, ignore_errors=True)
-    shutil.copytree(out, kept)
+    with alone(project):
+        shutil.rmtree(kept, ignore_errors=True)
+        shutil.copytree(out, kept)
     scratch.cleanup()
     print(f"{'rotate x,y,z':<16}{'times stronger':>15}  gives way first")
     for pose, times, where, stress, place in results:
@@ -603,6 +615,27 @@ def arguments(argv):
     return parser.parse_args(argv)
 
 
+def outside(words):
+    """The words for cad and a folder to run it in, so that nothing it writes lands in PrintOS. The words were typed in PrintOS."""
+    moved, files = [], []
+    for word in words:
+        # os.path takes any text, such as a study written out in full. A folder such as "." stays as it is: it means the new one.
+        if os.path.isfile(word) or word.startswith(".."):
+            word = str(Path(word).resolve())
+        path = Path(word.partition("=")[2] if word.startswith("-") and "=" in word else word)
+        if path.is_absolute() and path.resolve().is_relative_to(ROOT):
+            raise ValueError("Keep designs outside the PrintOS folder, which is public. Give full paths, of the script and of what it writes")
+        files += [path] if os.path.isfile(path) and path.is_absolute() else []
+        moved.append(word)
+    home = files[0].parent if files else Path.home() / ".printos" / "drawings"
+    # A file written into inputs/ would count as a change to the design.
+    folder = home.parent / "view" if home.name == "inputs" else home
+    folder.mkdir(parents=True, exist_ok=True)
+    if not files:
+        print(f"Files given without a full path are in {folder}", file=sys.stderr)
+    return moved, folder
+
+
 def main(argv=None):
     args = arguments(argv)
     if args.command == "search":
@@ -611,16 +644,7 @@ def main(argv=None):
         choose_cad()
         words, cwd = args.words, None
         if Path.cwd().is_relative_to(ROOT):  # what a design writes must not land here: this folder is public
-            files = [Path(w).resolve() for w in words if Path(w).is_file()]
-            here = [w for w in words if Path(w).suffix.lower() in DRAWN and Path(w).resolve().is_relative_to(ROOT)]
-            unnamed = words[:1] == ["run"] and not files and not {"--help", "-h"} & set(words)
-            if files and files[0].is_relative_to(ROOT) or not files and here or unnamed:
-                raise ValueError("Keep designs outside the PrintOS folder, which is public. Give full paths, of the script and of what it writes")
-            if files:
-                home = files[0].parent
-                cwd = home.parent / "view" if home.name == "inputs" else home  # a file written into inputs/ would count as a change
-                cwd.mkdir(exist_ok=True)
-                words = [str(Path(w).resolve()) if Path(w).exists() else w for w in words]
+            words, cwd = outside(words)
         raise SystemExit(subprocess.run(["cad", *words], cwd=cwd).returncode)
     if args.command == "heat":
         return heat.answer(args)

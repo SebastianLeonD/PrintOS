@@ -16,7 +16,7 @@ Clearances and magnet holes: [fits.md](fits.md). Threads, screws and inserts: [t
 
 ## Hinges
 - Measured, one A1, white PLA, printed in one piece lying flat, 8 mm barrel on 45 degree cones, more room at the plate (gap + 0.6 mm):
-  0.2 mm all round was stuck, broke loose by hand, then stays at any angle (a lid that holds itself open). 0.3 and 0.4 mm swing freely and drop. All turned both ways.
+  0.2 mm all round was stuck, broke loose by hand, then stays at any angle (tried with a leaf of about 1 g only: a real lid is far heavier, so test it or add friction). 0.3 and 0.4 mm swing freely and drop. All turned both ways.
   One print each. How long the 0.2 mm one keeps its grip is not known.
 - Print-in-place: 0.3 to 0.5 mm per side [PMOD][JLC]; gap needed in XY and in Z [JLC].
 - Living hinge: 0.3 to 0.8 mm thick, at least 2 layers, 5 mm+ long (sources differ) [LIV]

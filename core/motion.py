@@ -132,18 +132,20 @@ def test(folder, script, model, limit, models):
     file = (source / script).resolve()
     if not file.is_relative_to(source) or not file.is_file() or file.suffix != ".py":
         raise ValueError(f"{file.name} is not a design script in {source}")
-    out = folder / "motion.json"
-    out.unlink(missing_ok=True)  # so an old answer can never stand in for a failed check
+    kept = folder / "motion.json"
+    kept.unlink(missing_ok=True)  # so an old answer can never stand in for a failed check
     with TemporaryDirectory() as scratch:
-        printed = Path(scratch) / "printed.json"
+        printed, out = Path(scratch) / "printed.json", Path(scratch) / "motion.json"  # its own, or two at once read each other's
         printed.write_text(json.dumps([body for name in models for body in stl.bodies(stl.read(source / name))]))
         ran = subprocess.run(["cad", "run", Path(__file__).resolve(), file, model, str(limit), out, printed],
                              cwd=source, capture_output=True, text=True, timeout=1800)
-    # Links to the viewer carry its key, which has no place in a report.
-    said = "\n".join(line for line in (ran.stdout + ran.stderr).splitlines() if "token=" not in line)
-    if ran.returncode or not out.is_file():
-        raise ValueError("The movement could not be checked, so nothing is known about it:\n" + said.strip()[-900:])
-    result = json.loads(out.read_text())
+        # Links to the viewer carry its key, which has no place in a report.
+        said = "\n".join(line for line in (ran.stdout + ran.stderr).splitlines() if "token=" not in line)
+        if ran.returncode or not out.is_file():
+            raise ValueError("The movement could not be checked, so nothing is known about it:\n" + said.strip()[-900:])
+        answer = out.read_text()
+    kept.write_text(answer)
+    result = json.loads(answer)
     if wrong := compared(result["match"], model, ", ".join(models)):
         return wrong, False
     lines, trouble = judge(result, limit)

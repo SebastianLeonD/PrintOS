@@ -43,8 +43,8 @@ Use when: a part must carry load, hold a screw, bend, or live somewhere warm.
 - For springs, clamps and always-loaded hooks: lower the stress, or use another material and test.
 
 ## Load that comes and goes
-- Solid printed PLA pulled again and again: about 10% of its strength lasted 2 million times, in 95 of 100 [FAT].
-  Our sums from its curve: 60% for 100 times, 40% for 1,000, 26% for 10,000. Flat samples, so not for layers pulled apart.
+- Solid printed PLA pulled again and again: a proposed design curve puts the safe pull at about 10% of its strength for 2 million times,
+  meant to hold for at least 95% of parts. That end is worked out beyond the tests, not seen [FAT]. Our sums from its curve: 60% for 100 times, 40% for 1,000, 26% for 10,000. Flat samples, so not for layers pulled apart.
 
 ## Sources
 [FDM]: https://www.hubs.com/knowledge-base/how-design-parts-fdm-3d-printing/

@@ -16,7 +16,8 @@ BELOW = 0.65  # mm: supports stop a little under the part, so look this far down
 LIMITS = {"loose": 5, "bridge": 10, "floating": 1, "steep": 5}
 STEEP = 70  # degrees. Bambu gives 55 for PLA, others up to 75: past 55 it gets rough, so this blocks only the clearly bad
 NEAR = 0.5  # mm: surface with no plastic within one to two of these, in each direction, was left out of the print
-LOST = 2    # mm2 of such surface that is let through: the very tip of a point is always thinner than a line
+LOST = 2    # mm2 of such surface in one place that is let through: the very tip of a point is always thinner than a line
+EDGE = 0.5  # mm: such a place that is narrower than this is the edge of a wedge, not a wall that is gone
 TIMELAPSE = "not_support_traditional_timelapse"  # on every A1 slice, and says nothing about the part
 NOT_PART = ("Brim", "Skirt", "Support", "Prime tower")
 
@@ -49,6 +50,14 @@ def path_points(x, y, nx, ny, word):
     return abs(sweep) * radius / steps, [(cx + radius * math.cos(start + sweep * k / steps),
                                           cy + radius * math.sin(start + sweep * k / steps))
                                          for k in range(1, steps + 1)]
+
+
+def to_line(px, py, ax, ay, end):
+    """How far a point is from the line between two others."""
+    bx, by = end[0] - ax, end[1] - ay
+    share = ((px - ax) * bx + (py - ay) * by) / (bx * bx + by * by or 1)
+    share = min(1, max(0, share))
+    return math.hypot(ax + share * bx - px, ay + share * by - py)
 
 
 def spot(x, y, z):
@@ -85,17 +94,19 @@ def on_plate(z):
 
 def surface(shapes):
     """The skin of the models, as (name, area, place, direction outwards) for each piece of about 1 mm."""
-    for name, (a, b, c) in shapes:
+    for name, corners in shapes:
+        a, b, c = min((corners[i:] + corners[:i] for i in range(3)), key=lambda t: math.dist(t[0], t[1]))  # shortest side first
         u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
         out = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
         twice = math.hypot(*out)
         if not twice:
             continue
         n, m = (max(1, math.ceil(math.hypot(*side))) for side in (u, v))
-        inside = [((i + 0.5) / n, (j + 0.5) / m) for i in range(n) for j in range(m)]
-        inside = [(f, g) for f, g in inside if f + g <= 1]
-        for f, g in inside:
-            yield (name, twice / 2 / len(inside), [p + f * q + g * r for p, q, r in zip(a, u, v)], [w / twice for w in out])
+        for j in range(m):  # from the shortest side towards the corner opposite, where the strips get shorter
+            g = (j + 0.5) / m
+            for i in range(n):
+                f = (i + 0.5) / n * (1 - g)
+                yield (name, twice * (1 - g) / n / m, [p + f * q + g * r for p, q, r in zip(a, u, v)], [w / twice for w in out])
 
 
 def bodies_around(shapes):
@@ -121,7 +132,7 @@ def bodies_around(shapes):
 
 
 def left_out(z, made):
-    """Surface of each model with no plastic near it, as name: [mm2, x, y, z of one such place]."""
+    """The largest place on each model with no plastic near it, as name: [mm2, x, y, z of one spot there]."""
     near = [(a, b, c) for a in (0, -1, 1) for b in (0, -1, 1) for c in (0, -1, 1)]
     shapes = list(on_plate(z))
     if not shapes:
@@ -135,8 +146,21 @@ def left_out(z, made):
     for name, area, at, out in bare:
         # A surface that runs inside another body is no surface of the print: there is only infill.
         if around(*(p + 0.01 * w for p, w in zip(at, out))) <= 0:
-            lost.setdefault(name, [0, *at])[0] += area
-    return lost
+            lost.setdefault(name, {}).setdefault(tuple(math.floor(p / 1.5) for p in at), []).append((area, at))
+    worst = {}
+    for name, cells in lost.items():
+        while cells:
+            place, todo = [], [next(iter(cells))]
+            while todo:
+                cell = todo.pop()
+                if cell in cells:
+                    place += cells.pop(cell)
+                    todo += [tuple(p + q for p, q in zip(cell, step)) for step in near]
+            area = sum(a for a, _ in place)
+            long = math.hypot(*(max(v) - min(v) for v in zip(*(at for _, at in place))))
+            if (area <= LOST or area > EDGE * long) and area > worst.get(name, [0])[0]:
+                worst[name] = [area, *place[0][1]]
+    return worst
 
 
 def toolpath(lines):
@@ -159,12 +183,14 @@ def toolpath(lines):
         for cells in below:  # the layer right under this one first: only that one says how far the wall has come
             nearest = math.inf
             for least, a, b in near:
-                if least > nearest:
+                if least > nearest + CELL:  # the line from a point can come a cell nearer than the point
                     break
                 if (i + a, j + b) in cells:
-                    qx, qy, before = cells[i + a, j + b]
+                    qx, qy, before, *ends = cells[i + a, j + b]
                     away = math.hypot(qx - px, qy - py)
-                    if away <= HOLD and before is None or away <= allowed and lean is None:
+                    if away <= HOLD + CELL and away > allowed:  # points lie up to a cell apart, so look along the line between them too
+                        away = min([away, *(to_line(px, py, qx, qy, end) for end in ends if end)])
+                    if away <= HOLD and before is None or away <= allowed + 1e-6 and lean is None:
                         return 0  # on a support, or on plastic that is right below
                     if away <= HOLD and away < nearest:
                         nearest, found = away, before
@@ -193,9 +219,8 @@ def toolpath(lines):
             here = layers.setdefault(z, {})
             layers = {h: cells for h, cells in layers.items() if h > z - BELOW or h == z}
             below = [cells for h, cells in sorted(layers.items(), key=lambda layer: -layer[0]) if h < z - 0.01]
-            # Points lie up to half a cell to either side of the nearest one below, so that much is not leaning.
             under = max((h for h in layers if h < z - 0.01), default=z)
-            allowed = math.hypot((z - under) * math.tan(math.radians(STEEP)), CELL / 2)
+            allowed = (z - under) * math.tan(math.radians(STEEP))
         elif re.match(r"M82\b", line):
             raise ValueError("Absolute extrusion is not supported")
         elif re.match(r"G[123] ", line):
@@ -205,10 +230,14 @@ def toolpath(lines):
             if word.get("E", 0) > 0 and moves and first is not None and kind not in ("", "Custom"):
                 plastic[kind] = plastic.get(kind, 0) + word["E"]
                 step, points = path_points(x, y, nx, ny, word)
+                last = None  # what was kept of the point before this one on the same line
                 for px, py in points:
                     part = not kind.startswith(NOT_PART)
                     lean = held(px, py)
-                    here[round(px / CELL), round(py / CELL)] = px, py, lean if lean and "wall" in kind else 0 if part else None
+                    kept = [px, py, lean if lean and "wall" in kind else 0 if part else None, last[:2] if last else (x, y), None]
+                    if last:
+                        last[4] = px, py
+                    here[round(px / CELL), round(py / CELL)] = last = kept
                     if part:
                         made.add(spot(px, py, z))
                         if lean and "wall" in kind and lean > worst["steep"][0]:

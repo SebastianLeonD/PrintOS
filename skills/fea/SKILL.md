@@ -123,6 +123,8 @@ Units are fixed: mm, N, MPa (pressure, modulus and stress), t/mm³ for density (
 For what the summary does not answer (the stress at the mounting holes, the sag along an edge, how
 much of the part is above some stress), read `result.vtu` rather than solving again:
 
+This fetches the package `meshio`, a download: PrintOS refuses that without the owner's yes, so ask first.
+
 ```python
 # cad run --with meshio read-stress.py
 import meshio, numpy as np

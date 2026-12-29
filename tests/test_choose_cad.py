@@ -62,28 +62,44 @@ class ChooseCad(test_project.Workbench):
         (self.home / "bin/cad").write_text("#!/gone/after/the/app/was/deleted\n")
         self.assertEqual(self.ran("model"), "released    model")
 
+    def where(self, *words):
+        """The words cad got, and the folder it ran in."""
+        path = self.root / "bin/cad"
+        if "pwd" not in path.read_text():
+            path.write_text(path.read_text().replace("exit 7", "pwd -P >> '%s'; exit 7" % (self.root / "said")))
+        said, folder = self.ran(*words).splitlines()
+        return said.removeprefix("released    "), folder
+
     def test_nothing_drawn_lands_in_the_public_folder(self):
         # The tests run from the PrintOS folder, as an agent does.
         self.assertTrue(Path.cwd().is_relative_to(printos.ROOT))
-        for words in (["run"], ["run", "clip.py"], ["run", "core/clip.py"], ["model", "export", "id", "clip.stl"],
-                      ["model", "snapshot", "id", str(printos.ROOT / "out.PNG")]):
+        inside = str(printos.ROOT / "out.png")
+        (self.root / "ink.json").write_text("{}")
+        for words in (["run", "core/clip.py"], ["model", "snapshot", "id", inside], ["model", "export", "id", f"--out={inside}"],
+                      ["model", "snapshot", "id", inside, "--annotation", str(self.root / "ink.json")],
+                      ["model", "solve", "id", "--out", str(printos.ROOT / "result")], ["model", "snapshot", "id", str(printos.ROOT)]):
             with self.subTest(words), mock.patch.dict(os.environ, self.env), self.assertRaisesRegex(ValueError, "which is public"):
                 printos.main(["cad", *words])
         self.assertFalse((self.root / "said").exists())
-        self.assertIn("export id /tmp/clip.stl", self.ran("model", "export", "id", "/tmp/clip.stl"))
-        self.assertIn("inspect id 0.5", self.ran("model", "inspect", "id", "0.5"))
+        private = str(self.root / ".printos/drawings")
+        for words in (["model", "export", "id", "robot.urdf"], ["model", "snapshot", "id", "."], ["model", "snapshot", "id", "pictures/"],
+                      ["run", "-c", "print(1)"], ["run", "ccx", "-v"], ["model", "inspect", "id", "0.5"],
+                      ["model", "solve", "id", "--study", '{"a": "' + "x" * 5000 + '"}', "--out", "result"]):
+            with self.subTest(words):
+                self.assertEqual(self.where(*words), (" ".join(words), private))
+                self.assertIn(private, self.err)
+        near = str((printos.ROOT / "../x.stl").resolve())  # typed from here, so it must mean the same place from there
+        self.assertEqual(self.where("model", "export", "id", "../x.stl")[0], f"model export id {near}")
 
     def test_a_design_builds_beside_its_project(self):
         # What it writes by a bare name goes to view/, because a file in inputs/ would count as a change to the design.
         self.start()
         script = self.p / "inputs/clip.py"
         script.write_text("x")
-        path = self.root / "bin/cad"
-        path.write_text(path.read_text().replace("exit 7", "pwd -P >> '%s'; exit 7" % (self.root / "said")))
-        self.assertEqual(self.ran("run", str(script), "out.stl").splitlines(), [f"released    run {script} out.stl", str(self.p / "view")])
+        self.assertEqual(self.where("run", str(script), "out.stl"), (f"run {script} out.stl", str(self.p / "view")))
         loose = self.root / "loose.py"
         loose.write_text("x")
-        self.assertEqual(self.ran("run", str(loose)).splitlines()[1], str(self.root))
+        self.assertEqual(self.where("run", str(loose))[1], str(self.root))
 
     def test_slice_builds_with_studio(self):
         self.cad(".text-to-cad-studio/bin", "studio")

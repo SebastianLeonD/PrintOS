@@ -203,6 +203,19 @@ class Command(test_project.Workbench):
         self.motion(result=answer(pair()))
         self.assertEqual([round(volume(b)) for b in json.loads((self.root / "printed").read_text())], [125, 8, 1])
 
+    def test_two_at_once_keep_their_own_answer(self):
+        real, done = subprocess.run, []
+
+        def slow_run(command, **more):
+            ran = real(command, **more)
+            if command[0] == "cad" and not done:
+                done.append(self.motion("hinge.py", "loose", result=answer(pair())))  # a second command, before this one reads its answer
+            return ran
+        with mock.patch.object(motion.subprocess, "run", slow_run):
+            said = self.motion("hinge.py", "tight", ok=False, result=answer(pair(0, 0, [[34, 46]], [[33, 47]], 31.4)))
+        self.assertIn("tight does not move freely", said)
+        self.assertIn("loose moves freely", self.page())
+
     def test_an_old_model_is_refused(self):
         (self.p / "inputs/hinge.py").write_text("x = 2\n")
         self.assertIn("Slice again", self.motion(ok=False, result=answer(pair())))

@@ -110,6 +110,16 @@ class Toolpath(unittest.TestCase):
         length, x, y, z, kind = self.leaning(0.8)
         self.assertEqual((y, z, kind), (7, 2.0, "Outer wall"))
 
+    def test_thin_layers_hide_no_lean(self):
+        # Points on a line lie up to 0.4 mm apart; that must neither count as leaning nor excuse it.
+        # A shifted line really sticks out at its end, once: at most the shift and one step.
+        for step, height, wanted in ((0.29, 0.08, 9 * 0.29), (0.21, 0.08, 0), (0.36, 0.12, 9 * 0.36), (0.32, 0.12, 0)):  # 74.6, 69.1, 71.6, 69.4
+            for shift in (0, 0.13, 0.2):
+                code = "".join(f"; Z_HEIGHT: {height * (n + 1):.2f}\n; FEATURE: Outer wall\nG1 X{n % 2 * shift} Y{n * step:.3f}\n"
+                               f"G1 X{10 + n % 2 * shift} Y{n * step:.3f} E1\n" for n in range(10))
+                with self.subTest(step=step, shift=shift):
+                    self.assertAlmostEqual(toolpath(code.splitlines())[1]["steep"][0], wanted, delta=0.4)
+
     def test_leaning_starts_again_on_firm_ground(self):
         # 5 layers out, one straight up, 5 out: never more than 4 or 5 steps in a row.
         code, y = "", 0
@@ -264,6 +274,25 @@ class File(unittest.TestCase):
                 at[axis] += off
                 box = [v for a in at for v in (a - 0.01, a + 0.01)]
                 self.assertEqual(self.skin(("speck", box, STAY))[1] == {}, held, (axis, off))
+
+    def test_the_skin_does_not_depend_on_the_order_of_corners(self):
+        # A sliver 1 mm wide and 20 high, 10 mm2. Its upper half is a quarter of it.
+        a, b, c = [0, 0, 0], [1, 0, 0], [0.5, 0, 20]
+        for corners in ([a, b, c], [b, c, a], [c, a, b], [b, a, c]):
+            pieces = list(surface([("sliver", corners)]))
+            self.assertAlmostEqual(sum(p[1] for p in pieces), 10, places=6)
+            self.assertAlmostEqual(sum(p[1] for p in pieces if p[2][2] > 10), 2.5, delta=0.1)
+
+    def test_harmless_edges_do_not_add_up_but_a_missing_wall_counts(self):
+        # Nothing at all is printed here, so every face is bare.
+        def lost(*boxes):
+            with tempfile.TemporaryDirectory() as d, ZipFile(Path(d) / "a.zip", "w") as z:
+                shapes(z, [("a", box, STAY) for box in boxes])
+                return left_out(z, set()).get("a", [0])[0]
+        self.assertAlmostEqual(lost(*((x, x + 0.5, 0, 0.5, 0, 0.5) for x in range(0, 50, 10))), 1.5, places=6)  # five specks, 1.5 each
+        self.assertAlmostEqual(lost((0, 0.5, 0, 0.5, 0, 0.5), (10, 20, 0, 0.3, 0, 10)), 2 * (100 + 3 + 3), places=6)
+        self.assertEqual(lost((0, 0.1, 0, 0.1, 0, 20)), 0)  # 8 mm2, but 0.4 wide all round: an edge
+        self.assertAlmostEqual(lost((0, 0.2, 0, 0.2, 0, 20)), 16.08, places=6)
 
     def test_the_skin_is_the_whole_surface_and_nothing_beside_it(self):
         # 2 x (30 x 20 + 30 x 7 + 20 x 7) = 1900 mm2, looked at about every millimetre, moved 100 in x.

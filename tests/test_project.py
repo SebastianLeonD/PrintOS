@@ -300,6 +300,43 @@ class Project(Workbench):
             self.assertIn("Something changed", self.run_("ready", self.target, ok=False))
         self.assertEqual(list(self.dest.iterdir()), [])
 
+    def test_nothing_is_handed_over_into_the_public_folder(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        inside = printos.ROOT / "knowledge/Secret design.3mf"
+        self.addCleanup(lambda: inside.unlink(missing_ok=True))
+        self.assertIn("which is public", self.run_("ready", inside, ok=False))
+        self.assertFalse(inside.exists())
+
+    def test_a_stopped_handover_leaves_nothing_behind(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        def slow_copy(a, b):
+            Path(b).write_bytes(Path(a).read_bytes())
+            (self.p / "project.json").write_text("{")
+        with mock.patch.object(printos.shutil, "copyfile", slow_copy), self.assertRaises(ValueError):
+            printos.main(["ready", str(self.p), str(self.target)])
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_a_new_slice_waits_until_a_handover_is_finished(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        real, order, calls = printos.status, [], []
+        other = threading.Thread(target=lambda: (printos.slice_run(self.p, printos.load(self.p), "second"), order.append("sliced")))
+
+        def slow_status(*args):
+            calls.append(1)
+            found = real(*args)
+            if len(calls) == 2:  # the last look before the file is put in place
+                other.start()
+                other.join(1.5)
+                order.append(len(printos.runs(self.p)))
+            return found
+        with mock.patch.object(printos, "status", slow_status):
+            printos.ready(self.p, printos.load(self.p), self.target, None)
+            other.join()
+        self.assertEqual(order, [1, "sliced"])
+
     def test_notes_written_at_the_same_moment_are_all_kept(self):
         self.start()
         read_all, together = printos.history, threading.Barrier(2, timeout=0.3)
@@ -489,7 +526,7 @@ class Sizes(Workbench):
     def test_mistakes_are_explained(self):
         good = dict(what="a", mm=40, along="X")
         for wrong in ({"mm": "40"}, {"mm": 0}, {"mm": True}, {"along": "x"}, {"at": [1, 2]}, {"at": [1, 2, "3"]}, {"model": "gone.step"}, {"model": 3},
-                      {"within": -1}, {"what": None}, {"tolerance": 1}):
+                      {"within": -1}, {"within": 20.1}, {"what": None}, {"tolerance": 1}):
             with self.subTest(wrong):
                 self.assertIn("sizes in project.json must be", self.ask(good | wrong, ok=False))
         self.assertIn("there is no gone.stl", self.ask(good | dict(model="gone.stl"), ok=False))
@@ -525,6 +562,15 @@ class Sizes(Workbench):
         run = printos.record(self.p / "runs/run-0001")
         run["facts"]["warnings"] = ["bed_too_hot"]
         self.assertIn("Bambu Studio warns: bed_too_hot", printos.summary(run))
+
+    def test_ready_needs_a_size_of_what_is_printed(self):
+        stl.write(self.p / "inputs/gauge.stl", box((0, 7), (0, 7), (0, 7)))
+        self.ask(dict(what="gauge", mm=7, along="X", model="gauge.stl"))
+        self.assertIn("size of what is printed", self.run_("ready", self.target, ok=False))
+        said = self.ask(dict(what="length", mm=40, along="X", model="./clip.stl"), dict(what="gauge", mm=7, along="X", model="gauge.stl"))
+        self.assertIn("(whole model), in gauge.stl, which is not printed", said)
+        self.assertNotIn("clip.stl, which is not", said)
+        self.run_("ready", self.target)
 
     def test_ready_needs_a_size(self):
         self.ask()
