@@ -18,6 +18,10 @@ ASKS = json.dumps([["Bash", dict(command="x")]])  # holds Claude at work until i
 class Talk(test_app.Served):
     ask, talk = test_app.Page.ask, test_app.Page.talk
 
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(lambda: self.until(lambda: not any(c.busy for c in list(self.app.chats.values()))))  # or it still writes in the folder that goes
+
     def send(self, text="", *sent, name="one", **more):
         return self.ask("POST", "/api/pictures" if sent else "/api/send", dict(name=name, text=text, **(dict(pictures=[b64(s) for s in sent]) if sent else {})) | more)
 
