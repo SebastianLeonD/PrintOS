@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PrintOS</title>
+<link rel="stylesheet" href="/app.css">
+<main>
+  <div id="stage">
+    <header><button id="home">PrintOS</button><button id="all">All parts</button><span id="plates"></span></header>
+    <canvas tabindex="0" aria-label="The parts in 3D. Drag or use the arrow keys to turn, scroll to zoom"></canvas>
+    <div id="tags"></div>
+    <p id="wait" role="status"></p>
+  </div>
+  <aside id="side"></aside>
+  <section id="talk" aria-label="Chat">
+    <div id="paper" hidden>
+      <div id="bar"><b id="who"></b><button id="fresh">Start over</button><button id="fold">Hide chat</button></div>
+      <div id="log" aria-live="polite"></div>
+    </div>
+    <form id="say"><textarea rows="1" aria-label="Message"></textarea><button id="stop" type="button" hidden>Stop</button><button id="send">Send</button></form>
+  </section>
+</main>
+<script type="module" src="/app.js"></script>
+</html>

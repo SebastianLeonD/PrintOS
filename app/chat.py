@@ -1,0 +1,299 @@
+"""The app's own chat: the signed-in `claude` program at work in the private folder, asking the owner before it changes anything."""
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from app import parts
+from core import __main__ as printos
+
+PLAIN = {"search", "heat", "clip"}  # these only answer
+ON_A_PART = {"new", "status", "note", "slice", "orient", "strength", "motion"}
+BUILDS = {"slice", "orient", "strength", "motion"}  # these run the design script
+WORD = r"""(?:[\w./:,+@%=-]|'[^']*'|"[^"$`\\!]*")+"""  # nothing the shell would act on: no variables, chains, patterns or redirects
+COMMAND = re.compile(rf"cd ({WORD}) && (python3 -m core(?: {WORD})+)")
+# A design script draws. One that reaches for these does something else as well, so the owner sees it first.
+REACHES = re.compile(r"\b(subprocess|system|popen|spawn\w*|exec\w*|eval|urllib\w*|requests|httpx?|socket|ftplib|importlib|__import__|"
+                     r"shutil|unlink|rmtree|rmdir|remove|rename|replace|ctypes|pip|brew|curl|wget|cadpy_download)\b", re.I)
+TOLD = """You are the chat of the PrintOS app. The person types here, in a window or on a page, and sees your words, not your tool output.
+{where}
+Work in the PrintOS folder as its AGENTS.md says. Give each PrintOS command by itself in exactly this form, because the person can then approve it once
+for a whole answer: cd "{root}" && python3 -m core COMMAND ...
+Change files with Edit and Write. Never start, stop or send a print, and never open or control other programs. Download or install nothing without a yes.
+The app shows the part, its sizes and its checks by itself, so do not repeat those tables. Answer short and in plain words. Ask questions in your answer."""
+
+
+def inside(path):
+    """The parts of a path below Projects/, or nothing if it lies elsewhere."""
+    path = Path(os.path.realpath(path))
+    return path.relative_to(parts.PROJECTS).parts if path.is_relative_to(parts.PROJECTS) else ()
+
+
+def tame(project):
+    """Whether project.json builds by running one of the part's own scripts, and adds no packages."""
+    try:
+        build = printos.load(project)["build"]
+    except (OSError, ValueError, KeyError):
+        return False
+    script = r"[\w-]+\.py"
+    return not build or (len(build) in (2, 3) and build[:-1] in (["cad", "run"], ["python3"]) and bool(re.fullmatch(script, build[-1])))
+
+
+def designing(tool, given):
+    """What "Let it design" covers: changing a part's own design, and PrintOS commands that stand alone. Everything else still asks."""
+    if tool in ("Edit", "Write"):
+        path, text = given.get("file_path"), given.get("new_string" if tool == "Edit" else "content")
+        if not isinstance(path, str) or not isinstance(text, str) or not os.path.isabs(path):
+            return False
+        where = inside(path)
+        own = len(where) == 2 and where[1] == "project.json" or len(where) > 2 and where[1] == "inputs"
+        return own and not any(w.startswith(".") for w in where) and not where[-1].endswith(".toml") and not REACHES.search(text)
+    if tool != "Bash" or not isinstance(given.get("command"), str):
+        return False
+    found = COMMAND.fullmatch(given["command"].strip())
+    if not found:
+        return False
+    words = [re.sub(r"""'([^']*)'|"([^"]*)\"""", lambda m: m[1] or m[2] or "", w) for w in re.findall(WORD, found[0])]
+    if os.path.realpath(words[1]) != str(parts.ROOT) or not os.path.isabs(words[1]):
+        return False
+    command, rest = words[5], words[6:]
+    if command in PLAIN:
+        return True
+    if command not in ON_A_PART or not rest or rest[0].startswith("-"):
+        return False
+    project = parts.ROOT / rest[0]
+    return len(inside(project)) == 1 and not inside(project)[0].startswith(".") and (command not in BUILDS or tame(project))
+
+
+def plainly(tool, given):
+    """What a step does, for someone who does not read commands."""
+    path = given.get("file_path") or given.get("path") or ""
+    name = os.path.basename(path)
+    if tool == "Bash":
+        return given.get("description") or "Run a command", given.get("command", "")
+    if tool == "Edit":
+        old, new = str(given.get("old_string", "")), str(given.get("new_string", ""))
+        return f"Change {name}", path + "\n" + "\n".join(["- " + x for x in old.split("\n")] + ["+ " + x for x in new.split("\n")])
+    if tool == "Write":
+        return f"Write {name}", f"{path}\n{given.get('content', '')}"
+    if tool in ("Read", "Grep", "Glob"):
+        return f"Look at {name}" if name else "Search the folder", ""
+    return tool, json.dumps(given, indent=1, ensure_ascii=False)
+
+
+class Chat:
+    """One conversation. Kept outside the public folder; Claude keeps its own memory of it under `session`."""
+
+    def __init__(self, name, changed):
+        self.name, self.changed = name, changed
+        self.busy, self.live, self.doing, self.began, self.process, self.waiting, self.free = False, "", "", 0, None, {}, False
+        self.path = parts.DATA / "chats" / (f"part-{name}.json" if name else "new.json")
+        kept = printos.read(self.path) if self.path.exists() else {}
+        self.session, self.events = kept.get("session"), kept.get("events", [])
+        for event in self.events:
+            if event["who"] == "ask" and not event.get("answer"):
+                event["answer"] = "gone"
+        self.lock = threading.RLock()
+
+    def save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        printos.save(self.path, dict(session=self.session, events=self.events))
+
+    def add(self, who, text, **more):
+        with self.lock:
+            self.events.append(dict(who=who, text=text, **more))
+            self.save()
+        self.changed()
+
+    def look(self):
+        return dict(name=self.name, events=self.events, live=self.live, busy=self.busy, doing=self.doing, began=self.began)
+
+    def send(self, text):
+        with self.lock:
+            if self.busy:
+                raise ValueError("Claude is still working here. Wait, or press Stop")
+            self.busy, self.live, self.doing, self.began, self.free, self.stopped = True, "", "Thinking", time.time(), False, False
+        self.add("me", text)
+        threading.Thread(target=self.work, args=(text,), daemon=True).start()
+
+    def work(self, text):
+        before, error = set(parts.names()), None
+        try:
+            error = self.turn(text)
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+        with self.lock:
+            for event in self.events:
+                if event["who"] == "ask" and not event.get("answer"):
+                    event["answer"] = "gone"
+            self.waiting.clear()
+        if self.live.strip():  # stopped in the middle of a sentence
+            self.add("ai", self.live)
+        self.live, self.process = "", None
+        if self.stopped:
+            self.add("note", "Stopped")
+        elif error:
+            self.add("error", error)
+        new = set(parts.names()) - before
+        self.busy = False
+        self.changed(self if not self.name and len(new) == 1 else None, *new)
+
+    def command(self):
+        project = parts.PROJECTS / self.name if self.name else None
+        where = (f"They are looking at the part in {project}. Read its PROJECT.md first." if project else
+                 f"They are on the first screen. If they describe a new object, start it with `new` in {parts.PROJECTS} before anything else.")
+        words = [os.environ.get("PRINTOS_CLAUDE") or shutil.which("claude") or str(Path.home() / ".local/bin/claude"),
+                 "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                 "--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--strict-mcp-config",
+                 "--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode,EnterWorktree",
+                 "--append-system-prompt", TOLD.format(where=where, root=parts.ROOT)]
+        return words + (["--resume", self.session] if self.session else [])
+
+    def turn(self, text):
+        # Its own sign-in is used: a key in the environment would be billed apart. In the background a slice would outlive the answer.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE"))}
+        env |= dict(UV_OFFLINE="1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", BASH_DEFAULT_TIMEOUT_MS="1800000", BASH_MAX_TIMEOUT_MS="1800000")
+        try:
+            self.process = subprocess.Popen(self.command(), cwd=parts.HOME, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, text=True, encoding="utf8", errors="replace", start_new_session=True)
+        except FileNotFoundError:
+            return "Claude Code is not on this Mac, and this chat works through it. Install it from claude.com/code and sign in"
+        process, last = self.process, []
+        reader = threading.Thread(target=lambda: last.extend(process.stderr.read()[-1500:].splitlines()), daemon=True)
+        reader.start()
+        self.tell(dict(type="user", message=dict(role="user", content=text)))
+        result = None
+        for line in process.stdout:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("type") == "result":
+                result = m
+                break
+            self.hear(m)
+        self.end(process, reader, 0 if self.stopped else 60)
+        if result is None:
+            reader.join(2)
+            return "\n".join(last[-5:]) or "Claude stopped without an answer. Send it again"
+        self.session = result.get("session_id") or self.session
+        if result.get("is_error"):
+            return str(result.get("result") or "\n".join(map(str, result.get("errors") or [])) or "Claude stopped with an error")
+
+    def end(self, process, reader, wait):
+        """Let it finish its own closing checks, but never keep the owner waiting for them."""
+        def close():
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+            def rest():
+                with process.stdout, process.stderr:
+                    process.stdout.read()
+                    reader.join()
+            threading.Thread(target=rest, daemon=True).start()
+            try:
+                process.wait(wait)
+            except subprocess.TimeoutExpired:
+                kill(process)
+        threading.Thread(target=close, daemon=True).start()
+
+    def tell(self, message):
+        with self.lock:
+            try:
+                self.process.stdin.write(json.dumps(message) + "\n")
+                self.process.stdin.flush()
+            except (OSError, ValueError, AttributeError):
+                pass  # it has ended, which the reader notices
+
+    def hear(self, m):
+        kind, mine = m.get("type"), not m.get("parent_tool_use_id")
+        if m.get("session_id") and kind == "system" and m.get("subtype") == "init":
+            self.session = m["session_id"]
+        if kind == "stream_event" and mine and (m["event"].get("delta") or {}).get("type") == "text_delta":
+            self.live += m["event"]["delta"]["text"]
+            self.changed()
+        if kind == "assistant" and mine:
+            for block in m["message"]["content"]:
+                if block["type"] == "text" and block["text"].strip():
+                    self.live = ""
+                    self.add("ai", block["text"])
+                if block["type"] == "tool_use":
+                    title, detail = plainly(block["name"], block["input"])
+                    self.doing = title
+                    self.add("did", title, detail=detail[:20000])
+        if kind == "user" and mine:
+            self.doing = "Thinking"
+            self.changed()
+        if kind == "control_request":
+            self.asked(m["request_id"], m["request"])
+        if kind == "control_cancel_request":
+            self.answer(m.get("request_id"), "gone")
+
+    def asked(self, number, request):
+        if request.get("subtype") != "can_use_tool":
+            return self.tell(dict(type="control_response", response=dict(subtype="error", request_id=number, error="not supported")))
+        tool, given = request["tool_name"], request.get("input") or {}
+        warned = request.get("decision_reason_type") == "hook"  # the folder's own guard against downloads wants the owner
+        if self.free and not warned and designing(tool, given):
+            return self.reply(number, given, True)
+        title, detail = plainly(tool, given)
+        key = uuid.uuid4().hex
+        self.waiting[key] = (number, given)
+        self.add("ask", title, detail=detail, id=key, warn=str(request.get("decision_reason") or "") if warned else "",
+                 design=designing(tool, given) and not warned)
+
+    def reply(self, number, given, yes):
+        answer = dict(behavior="allow", updatedInput=given) if yes else dict(behavior="deny", message="The owner said no. Do not try it another way; ask what they want")
+        self.tell(dict(type="control_response", response=dict(subtype="success", request_id=number, response=answer)))
+
+    def answer(self, key, said):
+        """The owner's answer to one question. Each counts once."""
+        with self.lock:
+            if said == "gone":
+                key = next((k for k, (number, _) in self.waiting.items() if number == key), None)
+            if key not in self.waiting:
+                return
+            event = next(e for e in self.events if e.get("id") == key)
+            if said == "design" and not event["design"]:
+                raise ValueError("That needs a yes of its own")
+            number, given = self.waiting.pop(key)
+            event["answer"] = said
+            self.free = self.free or said == "design"
+            self.save()
+        if said != "gone":
+            self.reply(number, given, said in ("yes", "design"))
+        self.changed()
+
+    def stop(self):
+        if self.process and self.busy:
+            self.stopped = True
+            self.doing = "Stopping"
+            process = self.process
+            self.tell(dict(type="control_request", request_id="stop", request=dict(subtype="interrupt")))
+            timer = threading.Timer(4, kill, (process,))
+            timer.daemon = True
+            timer.start()
+            self.changed()
+
+    def forget(self):
+        with self.lock:
+            if self.busy:
+                raise ValueError("Claude is still working here. Press Stop first")
+            self.session, self.events = None, []
+            self.path.unlink(missing_ok=True)
+        self.changed()
+
+
+def kill(process):
+    if process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)  # with what it started, such as a slice
+        except (ProcessLookupError, PermissionError):
+            process.terminate()

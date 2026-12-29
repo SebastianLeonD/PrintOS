@@ -1,0 +1,371 @@
+"""The app's rules: who may ask it anything, what Claude may do unasked, and that it shows what the records say."""
+import http.client
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from app import chat, parts
+from app.__main__ import App, handler
+from core import __main__ as printos
+
+FAKE = Path(__file__).with_name("fake_claude.py")
+
+
+class Folder(unittest.TestCase):
+    """A private folder with one part in it, never the owner's."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.home = Path(d.name).resolve()
+        fake = self.home / "claude"
+        fake.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FAKE}" "$@"\n')
+        fake.chmod(0o755)
+        for name, value in dict(HOME=self.home, PROJECTS=self.home / "Projects", DATA=self.home / "data", jobs={}, turned={}).items():
+            patch = mock.patch.object(parts, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        env = mock.patch.dict(os.environ, PRINTOS_CLAUDE=str(fake), ANTHROPIC_API_KEY="x")
+        env.start()
+        self.addCleanup(env.stop)
+        self.one = self.part("one")
+
+    def part(self, name, **more):
+        folder = parts.PROJECTS / name
+        (folder / "inputs").mkdir(parents=True)
+        printos.save(folder / "project.json", dict(request="A block", profile="a1", profile_changes={}, build=["python3", "make.py"], models=["a.stl"],
+                                                   sizes=[], rotate=[0, 0, 0], settings=dict(wall_loops=2, sparse_infill_density="15%", enable_support=False)) | more)
+        return folder
+
+    def run_of(self, project, number, stl=b"", state="done", problems=(), **more):
+        folder = project / "runs" / f"run-{number:04d}"
+        (folder / "source").mkdir(parents=True)
+        if stl is not None:
+            (folder / "source/a.stl").write_bytes(bytes(80) + struct.pack("<I", 1) + struct.pack("<12fH", 0, 0, 0, 0, 0, 1, 10, 0, 1, 0, 20, 31, 0) + stl)
+        printos.save(folder / "run.json", dict(date="2026-01-01 10:00", why="First", state=state, problems=list(problems), sha256=f"{number}",
+                                               inputs=dict(choices=printos.load(project), profile={}), measured=[]) | more)
+        return folder
+
+
+class Designing(Folder):
+    """What "Let it design" covers. Written from the rule: a part's own design, and PrintOS commands that stand alone."""
+
+    def bash(self, command):
+        return chat.designing("Bash", dict(command=command))
+
+    def core(self, rest, folder=None):
+        return self.bash(f'cd "{folder or parts.ROOT}" && python3 -m core {rest}')
+
+    def test_commands_it_covers(self):
+        one = self.one
+        for rest in (f"slice {one} --why 'Wider (by 2 mm); see $5 & more'", f'slice "{one}" --why "Hole (8.2 mm), wider; better"', f"status {one}", f"orient {one} --pose=45,0,0",
+                     f'note {one} "Uses 0.2 mm"', f'new {parts.PROJECTS}/hook "A hook"', "search which gap slides", "heat PLA --watts 1,2 --room 20,30 --wall 2 --box 9,9,9",
+                     os.path.relpath(one, parts.ROOT).join(["status ", ""])):
+            self.assertTrue(self.core(rest), rest)
+
+    def test_commands_that_ask(self):
+        one = self.one
+        for rest in (f"ready {one} /tmp/x.3mf", f"ready {one} /tmp/x.3mf --override yes", "cad server start", f"slice {one} --why x; brew install y", f"slice {one} --why x && ls",
+                     f"slice {one} --why x | sh", f"slice {one} --why $(brew install y)", f'slice {one} --why "$(id)"', f'slice {one} --why "`id`"', f"slice {one} --why x > /tmp/y",
+                     f"slice {one} --why x\nbrew install y", f"slice {one} --why x &", f"slice {one} --why *(e:id:)", "slice /tmp/elsewhere --why x", f"slice {parts.PROJECTS} --why x",
+                     f"slice {one}/inputs --why x", f"new {self.home}/other x", f"new {parts.ROOT}/x y", f"slice {one}/../../x --why x", f"--help slice {one}", f"slice --why x {one}", "slice", ""):
+            self.assertFalse(self.core(rest), rest)
+        for command in (f"python3 -m core status {one}", f"cd /tmp && python3 -m core status {one}", f"cd {self.home} && python3 -m core status {one}", "ls", "", "brew install x",
+                        f'PATH=/tmp cd "{parts.ROOT}" && python3 -m core status {one}', f'cd "{parts.ROOT}" && python3 -m core.slicer {one}', f'cd "{parts.ROOT}" && python3 -m app status {one}',
+                        f'cd "{parts.ROOT}" && python3 -c x status {one}', f'cd "{parts.ROOT}" ; python3 -m core status {one}'):
+            self.assertFalse(self.bash(command), command)
+
+    def test_a_build_command_that_does_more_than_run_the_script_asks(self):
+        for build, good in ((["cad", "run", "make.py"], True), (["python3", "make.py"], True), ([], True), (["brew", "install", "x"], False), (["cad", "run", "--with", "x", "make.py"], False),
+                            (["sh", "-c", "x"], False), (["python3", "-c", "x"], False), (["python3", "../make.py"], False), (["uv", "run", "make.py"], False), (["python3"], False)):
+            printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(build=build))
+            for command in ("slice", "orient", "strength", "motion"):
+                self.assertEqual(self.core(f"{command} {self.one} --why x"), good, (command, build))
+            self.assertTrue(self.core(f"status {self.one}"))
+        (self.one / "project.json").write_text("{")
+        self.assertFalse(self.core(f"slice {self.one} --why x"))
+
+    def test_files_it_covers(self):
+        one = self.one
+        (one / "inputs/out").symlink_to(self.home)
+        for path, good in ((one / "inputs/make.py", True), (one / "inputs/deep/er.py", True), (one / "project.json", True), (one / "log.json", False), (one / "runs/run-0001/run.json", False),
+                           (one / "inputs/../../../x.py", False), (one / "inputs/out/x.py", False), (one / "inputs/.hidden", False), (one / "inputs/uv.toml", False), (one / "inputs", False),
+                           (parts.PROJECTS / "project.json", False), (self.home / "AGENTS.md", False), (parts.ROOT / "core/check.py", False), ("make.py", False)):
+            self.assertEqual(chat.designing("Write", dict(file_path=str(path), content="width = 3")), good, path)
+            self.assertEqual(chat.designing("Edit", dict(file_path=str(path), old_string="a", new_string="b")), good, path)
+        for text in ("import subprocess", "os.system('x')", "from urllib.request import urlopen", "shutil.rmtree('/')", "__import__('os')", "Path('x').unlink()", "eval('1')"):
+            self.assertFalse(chat.designing("Write", dict(file_path=str(one / "inputs/make.py"), content=text)), text)
+            self.assertFalse(chat.designing("Edit", dict(file_path=str(one / "inputs/make.py"), old_string="", new_string=text)), text)
+        for tool in ("WebFetch", "Agent", "NotebookEdit", "mcp__x__y", "bash"):
+            self.assertFalse(chat.designing(tool, dict(file_path=str(one / "inputs/make.py"), content="", command="ls")), tool)
+        for given in ({}, dict(file_path=None, content=""), dict(file_path=str(one / "inputs/a.py")), dict(file_path=str(one / "inputs/a.py"), content=3)):
+            self.assertFalse(chat.designing("Write", given), given)
+
+
+class Page(Folder):
+    def setUp(self):
+        super().setUp()
+        self.app = App()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.app))
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        self.addCleanup(c.close)
+        c.request(method, path, body if body is None or isinstance(body, bytes) else json.dumps(body), {"X-Key": self.app.key} | {k.replace("_", "-"): v for k, v in headers.items()})
+        r = c.getresponse()
+        data = r.read()
+        return r.status, json.loads(data) if "json" in r.headers["Content-Type"] else data
+
+    def talk(self, name="", until=lambda c: not c["busy"]):
+        for _ in range(400):
+            c = self.ask("GET", f"/api/chat?name={name}")[1]
+            if until(c):
+                return c
+            time.sleep(0.02)
+        self.fail(f"never got there: {c}")
+
+    def test_only_with_the_key_and_only_under_its_own_name(self):
+        posts = [f"/api/{x}" for x in ("send", "answer", "stop", "forget", "slice", "result", "away", "open")]
+        for key in ("", "x", self.app.key[:-1], self.app.key + "x", "é"):
+            for path in ("/api/parts", "/api/busy", "/api/chat", "/api/model?name=one&run=run-0001"):
+                self.assertEqual(self.ask("GET", path, X_Key=key.encode())[0], 403, path)
+            for path in posts:
+                self.assertEqual(self.ask("POST", path, dict(name="one", text="hi"), X_Key=key.encode())[0], 403, path)
+        for host in ("evil.example", f"evil.example:{self.server.server_port}", "127.0.0.1", f"localhost:{self.server.server_port}"):
+            self.assertEqual(self.ask("GET", "/api/parts", Host=host)[0], 403, host)
+            self.assertEqual(self.ask("GET", "/", Host=host)[0], 403, host)
+        self.assertEqual(printos.history(self.one), [])
+        self.assertEqual(self.ask("GET", "/api/parts")[0], 200)
+        self.assertNotIn(self.app.key.encode(), b"".join(self.ask("GET", p, X_Key="")[1] for p in ("/", "/app.js", "/view.js", "/app.css")))
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_names_lead_nowhere_else(self):
+        (self.home / "secret").mkdir()
+        (self.home / "secret/project.json").write_text("{}")
+        self.run_of(self.one, 1)
+        for name in ("../secret", "..", ".", "one/", "one/../one", "/etc", "two", "%2e%2e", "one%00"):
+            self.assertEqual(self.ask("GET", f"/api/model?name={name}&run=run-0001")[0], 400, name)
+            self.assertEqual(self.ask("GET", f"/api/chat?name={name}")[0], 400, name)
+            self.assertEqual(self.ask("POST", "/api/result", dict(name=name, text="x"))[0], 400, name)
+        for q in ("run=../run-0001", "run=run-0002", "run=", "run=run-0001&n=5", "run=run-0001&n=x"):
+            self.assertIn(self.ask("GET", f"/api/model?name=one&{q}")[0], (400, 404), q)
+        for path in ("/../core/stl.py", "/app/chat.py", "/index.html", "/api/nothing"):
+            self.assertEqual(self.ask("GET", path)[0], 404, path)
+        self.assertFalse((self.home / "data/chats").exists() and any("secret" in p.name for p in (self.home / "data/chats").iterdir()))
+
+    def test_a_model_file_outside_the_version_is_refused(self):
+        printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(models=["../../../../../x.stl"]))
+        self.run_of(self.one, 1)
+        (self.home / "x.stl").write_bytes(b"solid")
+        self.assertEqual(self.ask("GET", "/api/model?name=one&run=run-0001")[0], 400)
+
+    def test_unreadable_messages(self):
+        for body in (b"", b"[]", b"{", b'{"name": 3}', b'"x"'):
+            self.assertEqual(self.ask("POST", "/api/send", body)[0], 400, body)
+        self.assertEqual(self.ask("POST", "/api/send", b"{}", Content_Length="2000000")[0], 400)
+        self.assertEqual(self.ask("POST", "/api/send", dict(name="one", text="  "))[0], 400)
+        self.assertEqual(self.ask("POST", "/api/nothing", {})[0], 404)
+
+    def test_the_model_lies_as_it_is_printed(self):
+        printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(rotate=[90, 0, 0]))
+        self.run_of(self.one, 1)
+        data = self.ask("GET", "/api/model?name=one&run=run-0001")[1]
+        self.assertEqual(struct.unpack_from("<I", data, 80)[0], 1)
+        found = [round(v, 3) for v in struct.unpack_from("<12fH", data, 84)[3:12]]
+        self.assertEqual(found, [0, -1, 0, 10, -1, 0, 0, -31, 20])  # y becomes z, z becomes minus y
+
+    # ---- the chat
+    def test_it_asks_and_each_answer_reaches_claude(self):
+        self.ask("POST", "/api/send", dict(name="one", text=json.dumps([["Bash", dict(command="ls /", description="Look")], ["Bash", dict(command="brew install x")]])))
+        for answer in ("yes", "no"):
+            c = self.talk("one", lambda c: any(e["who"] == "ask" and not e.get("answer") for e in c["events"]))
+            event = c["events"][-1]
+            self.assertFalse(event["design"])
+            self.assertEqual(self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="design"))[0], 400)
+            self.assertEqual(self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="maybe"))[0], 400)
+            self.assertEqual(self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer=answer))[0], 200)
+            self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="yes"))  # a second answer changes nothing
+        said = json.loads(self.talk("one")["events"][-1]["text"])
+        self.assertEqual(said, dict(answers=["allow", "deny"], session="s1", resumed=False, cwd=str(self.home), keys=[], offline="1", mode="manual"))
+        self.assertEqual([e.get("answer") for e in self.talk("one")["events"] if e["who"] == "ask"], ["yes", "no"])
+
+    def test_let_it_design_lasts_one_answer_and_covers_only_designing(self):
+        design = ["Write", dict(file_path=str(self.one / "inputs/make.py"), content="w = 1")]
+        guarded = [*design, dict(decision_reason_type="hook", decision_reason="This downloads")]
+        self.ask("POST", "/api/send", dict(name="one", text=json.dumps([design, design, ["Bash", dict(command="brew install x")], guarded, design])))
+        waits = lambda c: any(e["who"] == "ask" and not e.get("answer") for e in c["events"])
+        for answer, title in (("design", "Write make.py"), ("no", "Run a command"), ("no", "Write make.py")):
+            event = self.talk("one", waits)["events"][-1]
+            self.assertEqual(event["text"], title)
+            self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer=answer))
+        self.assertEqual(event["warn"], "This downloads")
+        c = self.talk("one")
+        self.assertEqual(json.loads(c["events"][-1]["text"])["answers"], ["allow", "allow", "deny", "deny", "allow"])
+        self.ask("POST", "/api/send", dict(name="one", text=json.dumps([design])))
+        event = self.talk("one", waits)["events"][-1]  # a new answer asks again
+        self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="no"))
+        self.assertTrue(json.loads(self.talk("one")["events"][-1]["text"])["resumed"])
+
+    def test_one_at_a_time_stop_and_start_over(self):
+        self.ask("POST", "/api/send", dict(name="one", text="sleep"))
+        self.talk("one", lambda c: c["live"])
+        self.assertEqual(self.ask("POST", "/api/send", dict(name="one", text="more"))[0], 400)
+        self.assertEqual(self.ask("POST", "/api/forget", dict(name="one"))[0], 400)
+        self.assertEqual(self.ask("GET", "/api/busy")[1], dict(busy=["one"]))
+        self.ask("POST", "/api/stop", dict(name="one"))
+        c = self.talk("one")
+        self.assertEqual([(e["who"], e["text"]) for e in c["events"]], [("me", "sleep"), ("ai", "Half a sen"), ("note", "Stopped")])
+        self.ask("POST", "/api/forget", dict(name="one"))
+        self.assertEqual(self.talk("one")["events"], [])
+        self.assertFalse((parts.DATA / "chats/part-one.json").exists())
+
+    def test_stop_while_it_asks_revokes_the_question(self):
+        self.ask("POST", "/api/send", dict(name="one", text=json.dumps([["Bash", dict(command="x")]])))
+        event = self.talk("one", lambda c: c["events"][-1]["who"] == "ask")["events"][-1]
+        with mock.patch.object(chat.threading, "Timer", lambda _, f, a: threading.Thread(target=f, args=a)):
+            self.ask("POST", "/api/stop", dict(name="one"))
+        c = self.talk("one")
+        self.assertEqual(next(e for e in c["events"] if e["who"] == "ask")["answer"], "gone")
+        self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="yes"))
+        self.assertEqual(next(e for e in self.talk("one")["events"] if e["who"] == "ask")["answer"], "gone")
+
+    def test_what_went_wrong_is_said(self):
+        for text, said in (("die", "no sign-in"), ("limit", "You've hit your limit")):
+            self.ask("POST", "/api/send", dict(name="one", text=text))
+            self.assertEqual(self.talk("one")["events"][-1], dict(who="error", text=said))
+        with mock.patch.dict(os.environ, PRINTOS_CLAUDE="/nowhere/claude"):
+            self.ask("POST", "/api/send", dict(name="one", text="hi"))
+            self.assertIn("Claude Code is not on this Mac", self.talk("one")["events"][-1]["text"])
+
+    def test_a_chat_outlives_the_app_and_belongs_to_its_part(self):
+        self.part("two")
+        self.ask("POST", "/api/send", dict(name="one", text="hi"))
+        self.talk("one")
+        self.assertEqual(self.talk("two")["events"], [])
+        again = App().chat("one")
+        self.assertEqual((again.session, again.events[0]["text"]), ("s1", "hi"))
+        self.assertEqual((parts.DATA / "chats").stat().st_mode & 0o077, 0)
+
+    def test_a_new_idea_moves_to_the_part_it_became(self):
+        self.ask("POST", "/api/send", dict(text="make hook"))
+        c = self.talk("", lambda c: c["moved"])
+        self.assertEqual((c["moved"], c["events"]), ("hook", []))
+        moved = self.talk("hook")
+        self.assertEqual((moved["events"][0]["text"], moved["events"][-1]["who"]), ("make hook", "note"))
+        self.ask("POST", "/api/send", dict(name="hook", text="hi"))
+        self.assertTrue(json.loads(self.talk("hook")["events"][-1]["text"])["resumed"])
+
+    # ---- what is shown
+    def show(self, project=None, stale=(), problems=()):
+        runs = printos.runs(project or self.one)
+        with mock.patch.object(printos, "status", return_value=(runs[-1] if runs else None, list(stale), list(problems))):
+            return parts.show((project or self.one).name)
+
+    def test_states(self):
+        self.assertEqual(self.show()["state"], "empty")
+        folder = self.run_of(self.one, 1, sha256=printos.hashlib.sha256(b"sliced").hexdigest())
+        self.assertEqual(self.show()["state"], "checked")
+        self.assertEqual((self.show(stale=["Slice again"])["state"], self.show(stale=["Slice again"])["why"]), ("blocked", ["Slice again"]))
+        self.assertEqual(self.show(problems=["Bridge"])["state"], "blocked")
+        printos.log(self.one, kind="ready", run=folder.name, text="01 One.3mf")
+        self.assertEqual(self.show()["state"], "checked")  # the file is not there
+        (self.home / "Prints").mkdir()
+        (self.home / "Prints/01 One.3mf").write_bytes(b"other")
+        self.assertEqual(self.show()["state"], "checked")  # nor is it this version
+        (self.home / "Prints/01 One.3mf").write_bytes(b"sliced")
+        self.assertEqual((self.show()["state"], self.show()["file"]), ("ready", "01 One.3mf"))
+        with mock.patch.object(printos, "report"):
+            self.ask("POST", "/api/result", dict(name="one", text="It works"))
+        self.assertEqual((self.show()["state"], self.show()["result"]["text"]), ("printed", "It works"))
+        self.assertEqual(self.show(problems=["Bridge"])["state"], "blocked")
+        (self.one / "project.json").write_text("{")
+        self.assertEqual(parts.show("one")["state"], "broken")
+
+    def test_a_result_counts_only_for_the_same_shape_and_settings(self):
+        self.run_of(self.one, 1)
+        printos.log(self.one, kind="result", run="run-0001", text="Works")
+        self.run_of(self.one, 2)
+        self.assertEqual(self.show()["state"], "printed")
+        self.run_of(self.one, 3, stl=b"")
+        (self.one / "runs/run-0003/source/a.stl").write_bytes(b"changed")
+        said = self.show()
+        self.assertEqual((said["state"], said["result"], said["older"]["text"]), ("checked", None, "Works"))
+        printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(settings=dict(wall_loops=6)))
+        self.run_of(self.one, 4)
+        self.assertEqual(self.show()["state"], "checked")
+
+    def test_a_failed_version_keeps_the_last_shape_and_says_so(self):
+        self.run_of(self.one, 1)
+        self.run_of(self.one, 2, stl=None, state="failed", problems=["The design script failed"])
+        said = self.show(stale=["The design script failed"])
+        self.assertEqual((said["run"], said["shape"], said["state"]), ("run-0002", "run-0001", "blocked"))
+
+    def test_sizes_and_tests_belong_to_this_version(self):
+        self.run_of(self.one, 1)
+        printos.log(self.one, kind="strength", run="run-0001", text="4 times")
+        self.assertEqual(self.show()["tests"], dict(strength="4 times", motion=None))
+        self.run_of(self.one, 2, measured=["hole: big: asked 8.2 mm, measured 8.21 mm along X (gap)", "lid: asked 3 mm, measured 3.00 mm along Z (plastic), in b.stl, which is not printed",
+                                           "No sizes"])
+        said = self.show()
+        self.assertEqual(said["tests"], dict(strength=None, motion=None))
+        self.assertEqual(said["sizes"], [dict(what="hole: big", asked=8.2, got=8.21, more=""), dict(what="lid", asked=3.0, got=3.0, more="in b.stl, which is not printed")])
+        self.assertEqual(said["other"], ["No sizes"])
+
+    def test_away_and_back(self):
+        with mock.patch.object(printos, "report"):
+            for away in (True, False, True):
+                self.ask("POST", "/api/away", dict(name="one", away=away))
+                self.assertEqual(self.show()["away"], away)
+
+    def test_only_a_handed_over_version_opens_for_printing(self):
+        with mock.patch("app.__main__.subprocess.run") as run:
+            self.assertEqual(self.ask("POST", "/api/open", dict(name="one"))[0], 400)
+            self.run_of(self.one, 1, sha256=printos.hashlib.sha256(b"sliced").hexdigest())
+            (self.home / "Prints").mkdir()
+            (self.home / "Prints/01 One.3mf").write_bytes(b"sliced")
+            printos.log(self.one, kind="ready", run="run-0001", text="01 One.3mf")
+            for stale, code in ((["Slice again"], 400), ([], 200)):
+                with mock.patch.object(printos, "status", return_value=(printos.runs(self.one)[-1], stale, [])):
+                    self.assertEqual(self.ask("POST", "/api/open", dict(name="one"))[0], code)
+            self.assertEqual([c.args[0] for c in run.call_args_list], [["open", "-a", "BambuStudio", str(self.home / "Prints/01 One.3mf")]])
+
+    def test_slicing_happens_once_at_a_time_and_says_why_it_failed(self):
+        go = threading.Event()
+
+        def slow(*a, **k):
+            go.wait(10)
+            self.words, self.env = a[0], k["env"]
+            return mock.Mock(returncode=1, stderr="No room")
+        with mock.patch.object(parts.subprocess, "run", slow):
+            self.assertEqual(self.ask("POST", "/api/slice", dict(name="one", text="--bad"))[0], 200)
+            self.assertEqual(self.ask("POST", "/api/slice", dict(name="one"))[0], 400)
+            self.assertEqual(self.ask("GET", "/api/busy")[1], dict(busy=["one"]))
+            go.set()
+            for _ in range(200):
+                if not parts.jobs["one"]["busy"]:
+                    break
+                time.sleep(0.01)
+        self.assertEqual(parts.jobs["one"], dict(busy=False, text="No room"))
+        self.assertEqual((self.words[-3:], self.env["UV_OFFLINE"]), (["slice", str(self.one), "--why=--bad"], "1"))
+
+    def test_the_printer_numbers_come_from_the_notes(self):
+        found = " ".join(parts.gaps())
+        for word in ("0.05 mm per side", "0.15 mm per side slides", "8 mm barrel"):
+            self.assertIn(word, found)
+        self.assertNotIn("](", found)
+
+
+if __name__ == "__main__":
+    unittest.main()
