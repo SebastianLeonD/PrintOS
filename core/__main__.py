@@ -76,6 +76,14 @@ def load(project):
     return config
 
 
+def begin(project, request):
+    if (project / "project.json").exists():
+        raise ValueError(f"{project.name} exists already. Change its project.json instead")
+    (project / "inputs").mkdir(parents=True)
+    save(project / "project.json", dict(request=request, profile="a1", profile_changes={}, build=[], models=[], sizes=[],
+                                        rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))
+
+
 def save(path, data):
     data = data if isinstance(data, str) else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf8", delete=False) as f:
@@ -668,11 +676,7 @@ def main(argv=None):
     if project.is_relative_to(ROOT):
         raise ValueError("Keep projects outside the PrintOS folder, which is public")
     if args.command == "new":
-        if (project / "project.json").exists():
-            raise ValueError(f"{project.name} exists already. Change its project.json instead")
-        (project / "inputs").mkdir(parents=True)
-        save(project / "project.json", dict(request=args.request, profile="a1", profile_changes={}, build=[], models=[], sizes=[],
-                                            rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))
+        begin(project, args.request)
         print(f"Created {project}. Put the design in inputs/ and fill in project.json. See skills/design/SKILL.md")
     config = load(project)
     if args.command == "orient":

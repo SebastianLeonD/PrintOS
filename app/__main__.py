@@ -20,14 +20,14 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import lines, parts, pictures, shows, sizes, tries
+from app import add, lines, parts, pictures, shows, sizes, tries
 from app.chat import Chat, kill
 from core import __main__ as printos
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/add.js": ("add.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
          "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
@@ -107,7 +107,7 @@ class App:
 
     def get(self, path, q):
         if path == "/api/parts":
-            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name), shows=shows.offered(name), tries=tries.can(name)) for name in parts.names()], gaps=parts.gaps(),
+            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name), shows=shows.offered(name), tries=tries.can(name)) for name in parts.names()], gaps=parts.gaps(), adds=add.LARGEST,
                         phone=dict(can=bool(shutil.which("tailscale")), url=self.phone and f"https://{self.phone['host']}"))
         if path == "/api/shows":
             return shows.fetch(q.get("name", ""), q.get("run", ""), q.get("study"))
@@ -123,6 +123,8 @@ class App:
         raise LookupError
 
     def post(self, path, body):
+        if path == "/api/add":
+            return add.add(self, **body)
         name = body.get("name", "")
         text = str(body.get("text", "")).strip()
         if path in ("/api/send", "/api/pictures"):  # the second may be larger
@@ -235,6 +237,10 @@ def handler(app):
             self.answer()
 
         def do_POST(self):
+            url = urlsplit(self.path)
+            if url.path == "/api/add":  # a whole file, read only once the key was checked
+                self.close_connection = True  # it may be left unread
+                return self.answer(dict(title=parse_qs(url.query).get("file", [""])[0], source=self.rfile, size=self.headers.get("Content-Length")))
             try:
                 size = int(self.headers.get("Content-Length", ""))
                 most = pictures.BODY if self.path == "/api/pictures" and app.admits(self.headers, True) else 1_000_000
@@ -275,6 +281,7 @@ def main():
             if not window:
                 webbrowser.open(url)
             return
+    add.tidy()
     for name in parts.names():
         sizes.mend(name)
     app = App()

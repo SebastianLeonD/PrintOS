@@ -51,6 +51,7 @@ class Opened(test_app.Served):
         self.assertEqual(sorted(tags), [("broken", "A&lt;b&gt;bold", "Can't be read"), ("empty", "One", "Nothing sliced yet")])
         self.assertIn("Put away", page)
         self.assertIn("2 parts need you", page)
+        self.assertIn("Add a file", page)
         self.assertNotIn('role="alert"', page)
 
     def test_the_talk_folds_its_steps_and_shows_its_pictures(self):
@@ -65,8 +66,10 @@ class Opened(test_app.Served):
         self.assertEqual((page.count("<summary>Looked at 2 things</summary>"), page.count("<summary>Look at a.py</summary>")), (1, 3))
 
     def test_an_app_from_before_the_printed_lines_still_shows_the_page(self):
-        with mock.patch.object(server, "FILES", {k: v for k, v in server.FILES.items() if k != "/print.js"}):
-            self.assertIn("1 part needs you", self.dom(self.app.key))
+        with mock.patch.object(server, "FILES", {k: v for k, v in server.FILES.items() if k not in ("/print.js", "/add.js")}):
+            page = self.dom(self.app.key)
+        self.assertIn("1 part needs you", page)
+        self.assertNotIn("Add a file", page)
 
     def test_without_the_key_it_shows_nothing(self):
         page = self.dom("x" * 43)
