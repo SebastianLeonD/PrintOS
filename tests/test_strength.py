@@ -180,6 +180,13 @@ class Command(test_project.Workbench):
             self.run_("slice", "--why", "x")
             self.assertIn(said, self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
 
+    def test_ready_says_which_tests_this_version_never_had(self):
+        self.ready_to_test()
+        self.run_("strength", "clip.step", "load.json", PATH=self.path)
+        self.assertIn("Never run on this version: motion.", self.run_("ready", self.target))
+        self.run_("slice", "--why", "a newer one")
+        self.assertIn("Never run on this version: strength, motion.", self.run_("ready", self.target))
+
     def test_strength_refusals(self):
         self.ready_to_test()
         self.assertIn("needs text-to-cad", self.run_("strength", "clip.step", "load.json", ok=False, PATH=str(self.dest)))
