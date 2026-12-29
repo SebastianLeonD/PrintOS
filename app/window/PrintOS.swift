@@ -31,7 +31,13 @@ import WebKit
         said.fileHandleForReading.readabilityHandler = { pipe in
             let text = String(decoding: pipe.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines); pipe.readabilityHandler = nil
             DispatchQueue.main.async {
-                guard let url = URL(string: text), url.host == "127.0.0.1" else { return self.say("PrintOS did not start", "It looked for \(folder). What went wrong is in ~/.printos/window.log") }
+                guard let url = URL(string: text), url.host == "127.0.0.1" else {
+                    if (try? String(contentsOf: log, encoding: .utf8))?.contains("No module named app") == true { // macOS hides the folder's contents, so Python finds nothing
+                        self.say("PrintOS may not use your Documents folder", "Your designs are in there. Turn it on in System Settings, under Privacy & Security, Files & Folders, PrintOS. Then open PrintOS again.")
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!); return
+                    }
+                    return self.say("PrintOS did not start", "It looked for \(folder). What went wrong is in ~/.printos/window.log")
+                }
                 self.home = url; self.web.load(URLRequest(url: url))
             }
         }
