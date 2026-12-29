@@ -24,6 +24,7 @@ from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
 DECIDE = ("wall_loops", "sparse_infill_density", "enable_support")
+DRAWN = {".py", ".stl", ".step", ".stp", ".3mf", ".glb", ".dxf", ".xbf", ".svg", ".png", ".gif", ".mp4", ".json"}
 POSES = [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (180, 0, 0), (0, 90, 0), (0, -90, 0)]
 
 
@@ -60,10 +61,10 @@ def load(project):
                 and ("at" not in size or isinstance(size["at"], list) and len(size["at"]) == 3
                      and all(type(v) in (int, float) and abs(v) < 1e4 for v in size["at"]))
                 and size.get("in", "gap") in ("gap", "plastic")
-                and (not config["models"] or size.get("model", config["models"][0]) in config["models"]))
+                and (size.get("model") is None or isinstance(size["model"], str) and size["model"].lower().endswith(".stl")))
     if not isinstance(config.get("sizes", []), list) or not all(map(asked, config.get("sizes", []))):
         raise ValueError('sizes in project.json must be a list such as [{"what": "hole for the pin", "mm": 8.2, "along": "X", '
-                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be one of models. See skills/design/SKILL.md')
+                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be an .stl file. See skills/design/SKILL.md')
     kinds = {"wall_loops": r"\d+", "sparse_infill_density": r"\d+(\.\d+)?%", "enable_support": r"[01]"}
     examples = {"wall_loops": "a whole number", "sparse_infill_density": 'a percentage, such as "15%"', "enable_support": "true or false"}
     for key, value in config["settings"].items():
@@ -173,10 +174,12 @@ def build(project, config, folder):
     models = [(source / m).resolve() for m in config["models"]]
     if not models:
         raise ValueError("List the model files to print under models in project.json")
-    for model in models:
+    measured = [(source / size["model"]).resolve() for size in config.get("sizes", []) if size.get("model")]
+    for model in models + measured:
         if not model.is_relative_to(source.resolve()) or model.suffix.lower() != ".stl":
             raise ValueError(f"{model.name} must be an .stl inside inputs/")
-        if config["build"]:
+    if config["build"]:
+        for model in {*models, *measured}:
             model.unlink(missing_ok=True)  # so an old export can never stand in for a failed build
     if config["build"]:
         if config["build"][0] == "cad":
@@ -193,15 +196,19 @@ def build(project, config, folder):
     return models
 
 
-def measure(config, models):
+def measure(config, source):
     """Measure the finished models where project.json says, and refuse if one is not what was asked for."""
     lines, wrong = [], []
     for size in config.get("sizes", []):
         axis = "XYZ".index(size["along"])
-        points = stl.read(models[config["models"].index(size.get("model", config["models"][0]))])
+        name = size.get("model") or config["models"][0]
         try:
+            if not (source / name).is_file():
+                raise ValueError(f"there is no {name}, " + ("the design script did not write it" if config["build"] else "put it in inputs/"))
+            points = stl.read(source / name)
             found, kind = stl.across(points, axis, size["at"]) if "at" in size else (stl.size(points)[axis], "whole model")
             line = f"{size['what']}: asked {size['mm']} mm, measured {found:.2f} mm along {size['along']} ({kind})"
+            line += "" if name in config["models"] else f", in {name}, which is not printed"
             good = abs(found - size["mm"]) <= size.get("within", 0.1) + 1e-6
             if "at" in size and size.get("in") != kind:
                 good = False
@@ -246,7 +253,8 @@ def slice_run(project, config, why):
     try:
         presets, want = slicer.configure(before["profile"], config["settings"])
         models = build(project, config, folder)
-        run["measured"] = measure(config, models)
+        run["measured"] = measure(config, folder / "source")
+        run["pieces"] = {m.name: len(stl.bodies(stl.read(m))) for m in models}
         placed, run["sizes"] = place(models, folder, config["rotate"])
         plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
         for path in placed:
@@ -304,6 +312,8 @@ def summary(run):
              f"{used['printer']}, {used['filament']} {used['colour']}, {used['plate']}",
              "Settings: " + ", ".join(f"{k} {v}" for k, v in choices["settings"].items())]
     lines += [f"{name}: {' x '.join(map(str, size))} mm as it sits on the plate" for name, size in run["sizes"].items()]
+    lines += [f"{name}: {n} separate bod{'y' if n == 1 else 'ies'} in the model" for name, n in run.get("pieces", {}).items()]
+    lines += [f"Bambu Studio warns: {w}" for w in facts.get("warnings", [])]
     lines += run.get("measured") or ["No sizes under sizes in project.json, so nothing compared the model with the request"]
     if not choices["build"]:
         lines.append("Models used as given, not rebuilt from a design script")
@@ -357,6 +367,9 @@ def ready(project, config, target, reason):
         raise ValueError("\n".join(stale))
     if target.suffix != ".3mf" or not target.parent.is_dir() or target.is_relative_to(project):
         raise ValueError("Give a .3mf name in an existing folder outside the project")
+    if not config.get("sizes"):
+        raise ValueError("Nobody wrote down a size, so nothing shows that this is what was asked for. Put every size the owner "
+                         "named or that must fit under sizes in project.json, then slice again. See skills/design/SKILL.md")
     if problems:
         if not reason:
             raise ValueError("Blocked:\n" + "\n".join(problems) + "\nFix it, or ask the owner and pass --override with their reason")
@@ -398,7 +411,9 @@ def orient(project, config, extra):
                 return pose, *check(slicer.run(folder, placed, presets, want["different_settings_to_system"]), want, len(models))
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 return pose, [str(exc)], {}
-        poses = dict.fromkeys([tuple(config["rotate"]), *POSES, *extra])
+        now = tuple(config["rotate"])
+        same_side_up = [p for p in POSES if p != now and math.dist(strength.up(p), strength.up(now)) < 1e-6]
+        poses = dict.fromkeys([now, *(p for p in POSES if p not in same_side_up), *extra])
         with ThreadPoolExecutor(3) as pool:
             results = list(pool.map(attempt, poses))
     print(f"{'rotate x,y,z':<16}{'minutes':>8}{'grams':>8}{'support g':>11}{'loose mm':>10}{'bridge mm':>11}{'steep mm':>10}  checks")
@@ -594,7 +609,19 @@ def main(argv=None):
         return search(args.words)
     if args.command == "cad":
         choose_cad()
-        raise SystemExit(subprocess.run(["cad", *args.words]).returncode)
+        words, cwd = args.words, None
+        if Path.cwd().is_relative_to(ROOT):  # what a design writes must not land here: this folder is public
+            files = [Path(w).resolve() for w in words if Path(w).is_file()]
+            here = [w for w in words if Path(w).suffix.lower() in DRAWN and Path(w).resolve().is_relative_to(ROOT)]
+            unnamed = words[:1] == ["run"] and not files and not {"--help", "-h"} & set(words)
+            if files and files[0].is_relative_to(ROOT) or not files and here or unnamed:
+                raise ValueError("Keep designs outside the PrintOS folder, which is public. Give full paths, of the script and of what it writes")
+            if files:
+                home = files[0].parent
+                cwd = home.parent / "view" if home.name == "inputs" else home  # a file written into inputs/ would count as a change
+                cwd.mkdir(exist_ok=True)
+                words = [str(Path(w).resolve()) if Path(w).exists() else w for w in words]
+        raise SystemExit(subprocess.run(["cad", *words], cwd=cwd).returncode)
     if args.command == "heat":
         return heat.answer(args)
     if args.command == "clip":

@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — A design could land in this public folder
+- **Symptom:** `python3 -m core cad model export ID part.stl`, run from here as the skills say, writes the part here.
+- **Root cause:** `cad` writes bare names into the current folder, and PrintOS must be run from its own.
+- **Fix:** the `cad` command refuses drawing files inside PrintOS, and a script given by full path runs beside its own project. Commands typed as plain `cad` are not covered.
+
 ## 2026-12-29 — Ordinary models were blocked, and steep ones were not
 - **Symptom:** a post sunk into a base was "499 mm2 missing from the print". A flare at 78 degrees passed with "0 mm sticking out over nothing".
 - **Root cause:** the new check for missing plastic also looked at faces buried inside another body. And any line within 1.3 mm of plastic below counted as held, which at 0.2 mm layers allows 81 degrees.

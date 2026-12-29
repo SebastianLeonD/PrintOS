@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import test_project
@@ -43,23 +44,46 @@ class ChooseCad(test_project.Workbench):
 
     def test_studio_is_used_with_an_offline_server_of_our_own(self):
         self.cad(".text-to-cad-studio/bin", "studio")
-        self.assertEqual(self.ran("run", "a b.py", "--help"), "studio 3346 0 0 run a b.py --help")
+        self.assertEqual(self.ran("run", "a b", "--help"), "studio 3346 0 0 run a b --help")
         self.assertEqual((self.root / "starts").read_text(), f"3346 {self.root}/.printos/cad/engine 1\n")
 
     def test_inside_studio_its_settings_are_left_alone(self):
         self.cad(".text-to-cad-studio/bin", "studio")
-        self.assertEqual(self.ran("run", CAD_LAUNCHER_DIR="/x", CAD_ENGINE_PORT="9"), "released 9   run")
+        self.assertEqual(self.ran("model", CAD_LAUNCHER_DIR="/x", CAD_ENGINE_PORT="9"), "released 9   model")
         self.assertFalse((self.root / "starts").exists())
 
     def test_a_broken_studio_does_not_stop_printos(self):
         self.cad(".text-to-cad-studio/bin", "studio", code=1)
-        self.assertEqual(self.ran("run"), "released    run")
+        self.assertEqual(self.ran("model"), "released    model")
         self.assertRegex(self.err, r"(?s)cannot build sketches.*no room")
 
     def test_a_studio_that_cannot_run_at_all_does_not_either(self):
         self.cad(".text-to-cad-studio/bin", "studio")
         (self.home / "bin/cad").write_text("#!/gone/after/the/app/was/deleted\n")
-        self.assertEqual(self.ran("run"), "released    run")
+        self.assertEqual(self.ran("model"), "released    model")
+
+    def test_nothing_drawn_lands_in_the_public_folder(self):
+        # The tests run from the PrintOS folder, as an agent does.
+        self.assertTrue(Path.cwd().is_relative_to(printos.ROOT))
+        for words in (["run"], ["run", "clip.py"], ["run", "core/clip.py"], ["model", "export", "id", "clip.stl"],
+                      ["model", "snapshot", "id", str(printos.ROOT / "out.PNG")]):
+            with self.subTest(words), mock.patch.dict(os.environ, self.env), self.assertRaisesRegex(ValueError, "which is public"):
+                printos.main(["cad", *words])
+        self.assertFalse((self.root / "said").exists())
+        self.assertIn("export id /tmp/clip.stl", self.ran("model", "export", "id", "/tmp/clip.stl"))
+        self.assertIn("inspect id 0.5", self.ran("model", "inspect", "id", "0.5"))
+
+    def test_a_design_builds_beside_its_project(self):
+        # What it writes by a bare name goes to view/, because a file in inputs/ would count as a change to the design.
+        self.start()
+        script = self.p / "inputs/clip.py"
+        script.write_text("x")
+        path = self.root / "bin/cad"
+        path.write_text(path.read_text().replace("exit 7", "pwd -P >> '%s'; exit 7" % (self.root / "said")))
+        self.assertEqual(self.ran("run", str(script), "out.stl").splitlines(), [f"released    run {script} out.stl", str(self.p / "view")])
+        loose = self.root / "loose.py"
+        loose.write_text("x")
+        self.assertEqual(self.ran("run", str(loose)).splitlines()[1], str(self.root))
 
     def test_slice_builds_with_studio(self):
         self.cad(".text-to-cad-studio/bin", "studio")

@@ -198,7 +198,7 @@ class Command(test_project.Workbench):
     def test_every_printed_file_is_compared(self):
         stl.write(self.p / "inputs/clip.stl", block(0, 0, 0, 5) + block(9, 0, 0, 2))
         stl.write(self.p / "inputs/peg.stl", block(0, 0, 0, 1))
-        self.config(models=["clip.stl", "peg.stl"])
+        self.config(models=["clip.stl", "peg.stl"], sizes=[])
         self.run_("slice", "--why", "two files")
         self.motion(result=answer(pair()))
         self.assertEqual([round(volume(b)) for b in json.loads((self.root / "printed").read_text())], [125, 8, 1])

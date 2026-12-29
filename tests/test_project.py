@@ -16,6 +16,7 @@ from unittest import mock
 
 from core import __main__ as printos
 from core import slicer, stl
+import fake_studio
 from fake_studio import GOOD
 
 TRIANGLE = [(0, 0, 0), (10, 0, 0), (0, 20, 30)]
@@ -72,7 +73,8 @@ class Workbench(unittest.TestCase):
         self.run_("new", "Make a clip")
         stl.write(self.p / "inputs/clip.stl", TRIANGLE)
         self.config(**{"models": ["clip.stl"], "settings": {
-            "wall_loops": 6, "sparse_infill_density": "50%", "enable_support": True}} | changes)
+            "wall_loops": 6, "sparse_infill_density": "50%", "enable_support": True},
+            "sizes": [dict(what="length", mm=10, along="X")]} | changes)
 
     def page(self):
         return (self.p / "PROJECT.md").read_text()
@@ -138,7 +140,7 @@ class Project(Workbench):
 
     def test_changes_after_slicing_need_a_new_slice(self):
         def edit():
-            stl.write(self.p / "inputs/clip.stl", [(0, 0, 0), (11, 0, 0), (0, 20, 30)])
+            stl.write(self.p / "inputs/clip.stl", [(0, 0, 0), (10, 0, 0), (0, 20, 31)])
         changes = {"model": edit, "new file": lambda: (self.p / "inputs/make.py").write_text("x"),
                    "rotation": lambda: self.config(rotate=[90, 0, 0]),
                    "filament": lambda: self.config(profile_changes={"filament": "Generic PETG @BBL A1"}),
@@ -166,7 +168,7 @@ class Project(Workbench):
 
     def test_the_model_must_come_from_the_design_script(self):
         make = "import shutil, os; assert not os.path.exists('clip.stl'); shutil.copy('new.stl', 'clip.stl')"
-        self.start(build=[sys.executable, "-c", make])
+        self.start(build=[sys.executable, "-c", make], sizes=[dict(what="length", mm=77, along="X")])
         stl.write(self.p / "inputs/new.stl", [(0, 0, 0), (77, 0, 0), (0, 20, 30)])
         self.assertIn("77.0 x 20.0 x 30.0", self.run_("slice", "--why", "x"))
         for script, said in (("raise SystemExit('hole is 4, wanted 5')", "hole is 4, wanted 5"), ("pass", "No clip.stl")):
@@ -479,15 +481,49 @@ class Sizes(Workbench):
 
     def test_mistakes_are_explained(self):
         good = dict(what="a", mm=40, along="X")
-        for wrong in ({"mm": "40"}, {"mm": 0}, {"mm": True}, {"along": "x"}, {"at": [1, 2]}, {"at": [1, 2, "3"]}, {"model": "gone.stl"},
+        for wrong in ({"mm": "40"}, {"mm": 0}, {"mm": True}, {"along": "x"}, {"at": [1, 2]}, {"at": [1, 2, "3"]}, {"model": "gone.step"}, {"model": 3},
                       {"within": -1}, {"what": None}, {"tolerance": 1}):
             with self.subTest(wrong):
                 self.assertIn("sizes in project.json must be", self.ask(good | wrong, ok=False))
+        self.assertIn("there is no gone.stl", self.ask(good | dict(model="gone.stl"), ok=False))
         self.config(sizes="40", models=[])
         self.assertIn("sizes in project.json must be", self.run_("slice", "--why", "x", ok=False))
         self.config(sizes=[good])
         self.assertIn("List the model files", self.run_("slice", "--why", "x", ok=False))
         self.run_("note", "sizes come before models, as the design skill says")
+
+    def test_a_model_that_is_only_measured(self):
+        stl.write(self.root / "maker.stl", box((0, 7), (0, 7), (0, 7)))
+        make = f"import shutil; shutil.copy(r'{self.root / 'maker.stl'}', 'part.stl'); shutil.copy(r'{self.root / 'maker.stl'}', 'clip.stl')"
+        self.config(build=[sys.executable, "-c", make])
+        said = self.ask(dict(what="part", mm=7, along="X", model="part.stl"))
+        self.assertIn("part: asked 7 mm, measured 7.00 mm along X (whole model), in part.stl, which is not printed", said)
+        stl.write(self.p / "inputs/part.stl", box((0, 7), (0, 7), (0, 7)))  # an old one, which the script no longer writes
+        self.config(build=[sys.executable, "-c", make.replace("'part.stl'", "'other.stl'")])
+        self.assertIn("did not write it", self.ask(dict(what="part", mm=7, along="X", model="part.stl"), ok=False))
+
+    def test_measuring_never_deletes_outside_the_project(self):
+        stl.write(self.root / "keep.stl", self.BLOCK)
+        self.config(build=[sys.executable, "-c", "pass"])
+        for path in ("../../../../keep.stl", str(self.root / "keep.stl")):
+            self.assertIn("must be an .stl inside inputs/", self.ask(dict(what="a", mm=40, along="X", model=path), ok=False))
+            self.assertTrue((self.root / "keep.stl").is_file())
+
+    def test_what_bambu_warns_of_is_passed_on(self):
+        plate = self.root / "plate.3mf"
+        fake_studio.write(plate, {}, warnings=("not_support_traditional_timelapse", "bed_too_hot", "bed_too_hot"))
+        self.assertEqual(printos.check(plate, {}, 1)[1]["warnings"], ["bed_too_hot"])  # the first is on every A1 slice
+        self.ask(dict(what="length", mm=40, along="X"))
+        run = printos.record(self.p / "runs/run-0001")
+        run["facts"]["warnings"] = ["bed_too_hot"]
+        self.assertIn("Bambu Studio warns: bed_too_hot", printos.summary(run))
+
+    def test_ready_needs_a_size(self):
+        self.ask()
+        self.assertIn("Nobody wrote down a size", self.run_("ready", self.target, ok=False))
+        self.assertFalse(self.target.exists())
+        self.assertIn("1 separate body", self.ask(dict(what="length", mm=40, along="X")))
+        self.run_("ready", self.target)
 
     def test_a_hole_is_not_the_same_as_plastic(self):
         solid = dict(what="hole", mm=20, along="Y", at=[30, 8, 5])

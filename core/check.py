@@ -17,6 +17,7 @@ LIMITS = {"loose": 5, "bridge": 10, "floating": 1, "steep": 5}
 STEEP = 70  # degrees. Bambu gives 55 for PLA, others up to 75: past 55 it gets rough, so this blocks only the clearly bad
 NEAR = 0.5  # mm: surface with no plastic within one to two of these, in each direction, was left out of the print
 LOST = 2    # mm2 of such surface that is let through: the very tip of a point is always thinner than a line
+TIMELAPSE = "not_support_traditional_timelapse"  # on every A1 slice, and says nothing about the part
 NOT_PART = ("Brim", "Skirt", "Support", "Prime tower")
 
 
@@ -267,7 +268,8 @@ def check(path, want, objects):
                          bridge_mm=round(worst["bridge"][0], 1),
                          steep_mm=round(worst["steep"][0], 1),
                          studio=next((h.get("value") for h in info.iter("header_item")
-                                      if h.get("key") == "X-BBL-Client-Version"), "unknown"))
+                                      if h.get("key") == "X-BBL-Client-Version"), "unknown"),
+                         warnings=sorted({w.get("msg") or "unnamed" for w in plates[0].findall("warning")} - {TIMELAPSE}))
             for slot, how, fix in (
                     ("floating", "starts in mid-air", "Turn the part or turn supports on"),
                     ("loose", "sticks out over nothing", "Turn the part, turn supports on, or change that spot in the design"),
