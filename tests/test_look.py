@@ -96,7 +96,7 @@ class Pointing(unittest.TestCase):
 
     def test_the_round_end_of_a_pin_has_its_own_size(self):
         n = 24
-        rim = [(10 * math.cos(math.tau * k / n), 10 * math.sin(math.tau * k / n), 0) for k in range(n)]
+        rim = [(35 + 10 * math.cos(math.tau * k / n), 10 * math.sin(math.tau * k / n) - 20, 0) for k in range(n)]
         self.assertEqual(self.what([q for k in range(1, n - 1) for q in (rim[0], rim[k], rim[k + 1])], 5), "A round flat side, 20 mm (0.787 in) across")
         self.assertEqual(self.what(block(20, 20, 5), 8), "A flat side, 20 x 20 mm")
 
@@ -108,6 +108,17 @@ class Pointing(unittest.TestCase):
         # The middle of the first triangle on the side at z = 6: corners (0, 0), (20, 0) or (0, 20), and (20, 20)
         self.assertRegex(told[0][1], r"^This place on version 3, model m1.stl: a flat side, 20 x 20 mm, at x [\d.]+, y [\d.]+, z 6.0 mm as it lies on the plate.\n$")
         self.assertEqual((told[0][0], told[0][2], order), ("one", "picture", ["left", "told"]))
+
+    def test_looking_inside_cuts_at_the_depth_it_says(self):
+        # 80 x 12 x 6 on the plate from (100, 50). A quarter in: from the front at y = 53, the side at x = 120, the top at z = 4.5. What lies beyond the plane goes.
+        code = """import(process.argv[1]).then(async ({ Look }) => { const el = (tag, cls, text, ...more) => ({ tag, more, setAttribute() {} }), button = (cls, text, act) => ({ text, act, setAttribute() {} });
+          const box = (p) => ({ lo: [0, 0, 0], hi: [80, 12, 6] }), start = Look({ view: { draw() {} }, box, el, button, redraw() {}, leave() {} }), me = start({ name: 'one', run: 'run-0001' }, 'inside'), out = [];
+          const [body] = me.scene({ bodies: [{ points: [], at: [-40, -6, 0] }], mid: [140, 56] });
+          for (const i of [0, 1, 2]) { me.build()[2].more[i].act(); const [, row] = me.build(), [track, depth] = row.more, slide = track.more[0]; await null; slide.value = .25; slide.oninput(); out.push([depth.textContent, body.knife().map((v) => v + 0)]); }
+          console.log(JSON.stringify(out)); });"""
+        ran = subprocess.run(["node", "-e", code, "data:text/javascript;base64," + base64.b64encode((PAGE / "look.js").read_bytes()).decode()], capture_output=True, text=True, timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stderr[-600:])
+        self.assertEqual(json.loads(ran.stdout), [["3 mm", [0, -1, 0, -53]], ["20 mm", [-1, 0, 0, -120]], ["1.5 mm", [0, 0, 1, 4.5]]])
 
     def test_a_very_fine_round_side(self):
         self.assertEqual(self.what(tube(20, 8, (0, 0), False, 2000), 3), "A round side, 40 mm (1.57 in) across")
