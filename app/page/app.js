@@ -6,6 +6,7 @@ export { $, ask, button, el, oops };
 const { Print } = await import('/print.js').catch(() => ({})); // an app that was started before this file existed does not serve it
 const { Tries } = await import('/try.js').catch(() => ({}));
 const { Add } = await import('/add.js').catch(() => ({}));
+const { Ar } = await import('/ar.js').catch(() => ({}));
 
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text, ...more) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; e.append(...more); return e; }
@@ -19,7 +20,7 @@ async function ask(path, body, signal) {
   try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.getItem('printos') || '' }, ...(body && { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) }) }); }
   catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(Error('PrintOS does not answer. Is it open on the Mac? Trying again.'), { lost: true }); }
   if ($('#oops')?.dataset.lost) $('#oops').remove();
-  if (r.ok) return /^\/api\/(model|picture|lines)\b/.test(path) ? r.arrayBuffer() : r.json();
+  if (r.ok) return /^\/api\/(model|picture|lines|ar)\b/.test(path) ? r.arrayBuffer() : r.json();
   throw Object.assign(Error((await r.json().catch(() => ({}))).error || 'That did not work.'), { gone: r.status === 403 });
 }
 function oops(e) {
@@ -35,7 +36,7 @@ const date = (d) => { const t = new Date(d.replace(' ', 'T')); return isNaN(t) ?
 const length = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.round(m)} min`;
 const view = View($('#stage canvas'));
 const print = view && Print ? Print(view, $('#key'), (name, run) => ask(`/api/lines?name=${encodeURIComponent(name)}&run=${run}`)) : { show() {}, at() {}, minutes: () => null };
-let known = false, adds = 0, parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
+let known = false, adds = 0, fine = 0, parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
 const part = () => parts.find((p) => p.name === open);
 const number = (run) => +run.slice(4);
 const older = (p) => look && look !== p?.shape ? p?.versions.find((v) => v.run === look && v.models?.length) : null; // the earlier version that is being looked at
@@ -205,8 +206,10 @@ function home(h, s) {
 function past(h, s, p, v) { // nothing here can act on the newest version
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', 'verdict', `You are looking at version ${number(v.run)} of ${number(p.versions[0].run)}`),
     el('div', 'acts', null, button('main', `Back to version ${number(p.shape)}${p.shape === p.versions[0].run ? ', the newest' : ''}`, () => see(''))));
+  s.append(...onDesk(p, v.run, v.models));
   const f = el('div'); f.id = 'folds'; s.append(f); f.append(versions(p)); f.firstChild.open = true;
 }
+const onDesk = (p, run, models) => models?.length ? desk?.(p, run, () => shape({ ...p, shape: run, models }), fine) || [] : [];
 const versions = (p) => fold('Versions', p.versions.length, ...p.versions.map((v) => versionRow(p, v)));
 function about(h, s, p) {
   const busy = p.job?.busy, a = el('div', 'acts'), job = (cls, name, text) => { const b = button(cls, name, () => { b.disabled = true; send(text); }); b.disabled = busy || !!p.chat; return b; };
@@ -232,6 +235,7 @@ function about(h, s, p) {
     const q = el('div', 'acts', null, button('other', 'It works', () => say('Printed, and it works. ')), button('other', 'Something is wrong', () => { typing.value = 'I printed it, but '; tray.invite(); typing.focus(); grow(); }));
     s.append(el('h2', '', 'Did you print it?'), q);
   }
+  s.append(...onDesk(p, p.shape, p.models));
   const f = el('div'); f.id = 'folds'; s.append(f);
   f.append(fold('Asked for', '', el('p', '', p.ask)), ...byHand.change(p, tools(p)));
   if (p.sizes?.length || p.other?.length) {
@@ -354,6 +358,7 @@ const send = (text, pics = []) => { const name = open; if (phone.matches && !lev
 let taking = false;
 async function back() { if (taking) return; taking = true; const name = open; try { const m = await ask('/api/back', { name }); put(name, m.text, m.pictures.map(tray.made)); if (m.id) await ask('/api/back', { name, got: m.id }); } catch (e) { oops(e); } taking = false; }
 $('#say').onsubmit = async (e) => { e.preventDefault(); const name = open; await tray.settled(); const text = typing.value; if (name !== open || !text.trim() && !tray.any() || chat?.busy && !can()) return; typing.value = ''; const pics = tray.empty(); grow(); keys(); send(text, pics); };
+const desk = Ar?.({ el, ask, oops });
 const adding = Add?.({ $, ask, button, el, oops, go, load });
 tray.start(typing, can, () => { keys(); room(); }, adding);
 $('#stop').onclick = () => ask('/api/stop', { name: open }).catch(oops);
@@ -361,7 +366,7 @@ typing.onfocus = () => { if (phone.matches && !level) { level = 1; room(); } };
 
 // ---- where we are
 async function load() {
-  try { ({ parts, gaps, adds, phone: reach } = await ask('/api/parts')); known = true; adding?.can(adds); } catch (e) { return oops(e); }
+  try { ({ parts, gaps, adds, ar: fine, phone: reach } = await ask('/api/parts')); known = true; adding?.can(adds); } catch (e) { return oops(e); }
   if (open && !part()) return go('');
   for (const p of parts) if (p.name !== open) heed(p.name, p.title, p.chat);
   side(); await stage();
