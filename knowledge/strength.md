@@ -16,6 +16,11 @@ Use when: a part must carry load, hold a screw, bend, or live somewhere warm.
 - Patterns: triangle or honeycomb over rectangular for strength [INF]; gyroid with thick walls also good [ORI].
   Best pattern depends on load direction: test it.
 
+## Making it lighter
+- First less infill, then a thinner part. Cut-out bracing seldom pays: every edge costs walls. Computed for a 150 x 40 mm PLA arm at 40% infill: braced 33.8 g and 74 min, plain thinner plate 32.5 g and 54 min, bending almost the same.
+- Bracing does pay in long parts printed solid: 1.45 times as stiff as a plate of equal weight. Under about 40 mm it rarely does.
+- Computed with CalculiX, not printed. Check the thinner part with `strength`.
+
 ## Shape
 - Fillet inside corners and pin roots to spread stress [FDM]. Radius: no source found, test it.
 - Stiffness rises far faster with height in the bending direction (cube of height, beam geometry):

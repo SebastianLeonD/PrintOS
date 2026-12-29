@@ -20,5 +20,5 @@ Reading status from a real printer, other printers, Linux and Windows, more than
 ## Next, in order
 1. Finish measuring the printer: upright gaps are in `knowledge/fits.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
 2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
-3. Lighter shapes from strength results.
+3. Lighter shapes: tried and parked on the local branch `lighten`. It works, but at normal infill a thinner plate does nearly as well and prints faster. Take it up for long parts printed solid.
 4. Rebuild a part from photos and a few measurements.
