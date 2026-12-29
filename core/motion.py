@@ -298,9 +298,11 @@ def as_printed(solid, printed):
         # The wall of a hole that is only in the print has all its corners on drawn faces, but not on the same one.
         if not all(on[a] & on[b] & on[c] for a, b, c in threes):
             return None
+        edges = np.unique(np.sort(np.vstack([threes[:, [0, 1]], threes[:, [1, 2]], threes[:, [2, 0]]]), axis=1), axis=0)
         off = 0.0
-        for a, b in np.unique(np.sort(np.vstack([threes[:, [0, 1]], threes[:, [1, 2]], threes[:, [2, 0]]]), axis=1), axis=0):
-            off = max(off, near((laid[a] + laid[b]) / 2, COARSE)[1].min(initial=math.inf))
+        # The middles too: one triangle across the mouth of a hole has its corners and its edges on the drawn surface.
+        for point in chain(laid[edges].mean(1), laid[threes].mean(1)):
+            off = max(off, near(point, COARSE)[1].min(initial=math.inf))
             if off > COARSE:
                 return None
         return float(off)
