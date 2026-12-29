@@ -1,4 +1,5 @@
-// Two other ways to look at a part: its joints moving, and how near each place is to giving way. One at a time, or neither.
+
+// Other ways to look at a part: its joints moving, and how near each place is to giving way. One at a time, or neither.
 const KEY = ['over 10', '5 to 10', '3 to 5', '2 to 3', '1 to 2', 'breaks'];
 const UNIT = { deg: ' degrees', mm: ' mm', units: '' };
 const short = (v) => String(+(+v).toFixed(1) || 0);
@@ -29,11 +30,14 @@ export function strength({ holds, where }) {
   return holds < 1 ? `Breaks: it holds only ${down(holds)} times this load. It ${first}` : `Holds ${holds >= 99 ? 'over 99' : down(holds)} times this load${holds < 3 ? ', aim for 3' : ''}. It ${first}`;
 }
 
-export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE }) {
+export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tries }) {
   const panel = document.querySelector('#shows'), mark = document.querySelector('#mark'), calm = matchMedia('(prefers-reduced-motion:reduce)');
   let mode = null, playing = 0, shown = '';
   const stop = () => { cancelAnimationFrame(playing); playing = 0; const b = panel.querySelector('.play'); if (b) b.textContent = 'Play'; };
-  const leave = () => { const was = mode?.kind; stop(); mode = null; clear(false); stage().then(() => panel.querySelector(`[data-kind=${was}]`)?.focus()); };
+  const leave = () => { const was = mode?.kind; stop(); mode?.over?.(); mode = null; clear(false); stage().then(() => panel.querySelector(`[data-kind=${was}]`)?.focus()); };
+
+  const start = Tries?.({ view, box, el, button, ask, oops, SAFE, leave, redraw: () => stage() });
+  const attempt = (p, kind) => { stop(); mode = start(p, kind); clear(true); stage(); };
 
   async function enter(p, kind, study) {
     try {
@@ -70,11 +74,12 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE }) 
   }
 
   function controls(p) { // built once for each way of looking, so that a finger on the slider is never let go
-    const now = JSON.stringify([p.name, p.run, mode && [mode.kind, mode.n, mode.study], !mode && p.shows]);
+    const now = JSON.stringify([p.name, p.run, mode && [mode.kind, mode.n, mode.study, mode.turns], !mode && [p.shows, p.tries]]);
     if (now === shown) return;
     shown = now; stop(); panel.dataset.name = p.name; panel.className = mode ? 'on' : ''; mark.className = mode?.kind ?? '';
-    if (!mode) { panel.replaceChildren(...[[p.shows.moving, 'See it move', 'move'], [p.shows.strain.length, 'See its weak spots', 'strain']].filter(([has]) => has).map(([, text, kind]) => {
-      const b = button('', text, () => enter(p, kind, kind === 'strain' ? p.shows.strain[0] : undefined)); b.dataset.kind = kind; return b; })); return; }
+    if (!mode) { panel.replaceChildren(...[[p.shows?.moving, 'See it move', 'move'], [p.shows?.strain.length, 'See its weak spots', 'strain'], [p.tries, 'Push on it', 'push'], [p.tries, 'Heat it', 'heat']].filter(([has]) => has).map(([, text, kind]) => {
+      const b = button('', text, () => (kind === 'push' || kind === 'heat' ? attempt(p, kind) : enter(p, kind, kind === 'strain' ? p.shows.strain[0] : undefined))); b.dataset.kind = kind; return b; })); return; }
+    if (mode.build) { panel.replaceChildren(...mode.build()); return; }
     const me = mode, move = me.kind === 'move', plain = (t) => { const s = t.replace(/[-_]+/g, ' '); return s[0].toUpperCase() + s.slice(1); };
     const names = move ? me.data.movements.map((m) => m.name) : p.shows.strain, at = move ? me.n : names.indexOf(me.study);
     let title = el('b', '', plain(names[at]));
@@ -100,16 +105,19 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE }) 
 
   return {
     get on() { return !!mode; },
+    tap(x, y) { mode?.tap?.(x, y); },
     // The scene of one part goes through here. Without anything to show it comes back as it was.
     dress(p, one, scene) {
-      if (mode && (!one || mode.name !== p.name || mode.run !== p.run || p.job?.busy)) { stop(); mode = null; }
-      const has = one && p.shape === p.run && !p.job?.busy && (p.shows?.moving || p.shows?.strain?.length);
+      if (mode && (!one || mode.name !== p.name || mode.run !== p.run || p.job?.busy)) { stop(); mode.over?.(); mode = null; }
+      const has = one && p.shape === p.run && !p.job?.busy && (p.shows?.moving || p.shows?.strain?.length || p.tries);
       panel.hidden = !has; mark.hidden = !mode;
       if (!has) { stop(); mode = null; shown = ''; delete panel.dataset.name; view.inset.more = 0; return scene; }
       controls(p);
       const me = mode, before = scene.onframe, sit = () => { panel.style.bottom = `${view.inset.bottom + 14}px`; };
       view.inset.more = me ? panel.offsetHeight + 14 : 0; sit();
       if (!me) return { ...scene, onframe: (at) => { before?.(at); sit(); } };
+      if (me.scene) return { ...scene, ...me.close?.(one), bodies: me.scene(one), decals: scene.decals.filter((d) => d.id.startsWith('cm')),
+        onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(); mark.hidden = !s; if (s) { const [x, y] = to(s); mark.style.transform = `translate(${x}px,${y}px)`; } } };
       const { lo, hi } = me.around, size = hi.map((v, i) => v - lo[i]), at = [one.mid[0] - (lo[0] + hi[0]) / 2, one.mid[1] - (lo[1] + hi[1]) / 2, -lo[2]];
       return { ...scene, high: size[2], mid: [one.mid[0], one.mid[1], size[2] * .45], radius: Math.max(14, Math.hypot(...size) / 2 * 1.2), bodies: me.bodies.map((b) => ({ ...b, at })), decals: scene.decals.filter((d) => d.id.startsWith('cm')),
         onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(); mark.hidden = !s; if (s) { const [x, y] = to(s.map((v, i) => v + at[i])); mark.style.transform = `translate(${x}px,${y}px)`; } } };

@@ -1,4 +1,5 @@
 """The app's rules: who may ask it anything, what Claude may do unasked, and that it shows what the records say."""
+import gzip
 import http.client
 import json
 import os
@@ -149,6 +150,7 @@ class Page(Served):
         c.request(method, path, body if body is None or isinstance(body, bytes) else json.dumps(body), {"X-Key": self.app.key} | {k.replace("_", "-"): v for k, v in headers.items()})
         r = c.getresponse()
         data = r.read()
+        data = gzip.decompress(data) if r.headers["Content-Encoding"] == "gzip" else data
         return r.status, json.loads(data) if "json" in r.headers["Content-Type"] else data
 
     def talk(self, name="", until=lambda c: not c["busy"]):

@@ -15,9 +15,9 @@ export function box(p) {
 
 const VERTEX = `#version 300 es
 precision highp float;
-uniform vec4 cam;uniform vec4 look;uniform vec3 mid,at;uniform int kind;uniform mat4 pose;uniform float bend;
+uniform vec4 cam;uniform vec4 look;uniform vec3 mid,at;uniform int kind;uniform mat4 pose;uniform float bend;uniform vec2 load;
 layout(location=0) in vec3 p;layout(location=1) in vec3 n0;layout(location=2) in vec2 t;layout(location=3) in float u;layout(location=4) in vec3 d;out vec3 vn,vp;out vec2 vt;out float vu;
-void main(){vec3 q=(pose*vec4(p+d*bend,1.)).xyz+at,n=mat3(pose)*n0;vt=t;vu=u;if(kind==3){q.xy+=vec2(.45,-.35)*q.z;q.z=.04;}vp=q;
+void main(){vec3 q=(pose*vec4(p+d*bend,1.)).xyz+at,n=mat3(pose)*n0;vt=t;vu=u<0.?u:u*load.x+load.y;if(kind==3){q.xy+=vec2(.45,-.35)*q.z;q.z=.04;}vp=q;
   vec3 c=q-mid;float ca=cos(cam.x),sa=sin(cam.x),ce=cos(cam.y),se=sin(cam.y),X=ca*c.x+sa*c.y,Y=-sa*c.x+ca*c.y;
   float up=ce*c.z+se*Y,w=1.+(ce*Y-se*c.z)/look.x,ny=-sa*n.x+ca*n.y;
   vn=vec3(ca*n.x+sa*n.y,ce*n.z+se*ny,-(ce*ny-se*n.z));
@@ -56,7 +56,7 @@ export function View(canvas) {
     gl.attachShader(program, s);
   }
   gl.linkProgram(program); gl.useProgram(program);
-  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut', 'pose', 'bend', 'tint'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut', 'pose', 'bend', 'load', 'tint'].map((n) => [n, gl.getUniformLocation(program, n)]));
   const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
   const buffer = (a) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; };
   const flat = (x0, y0, x1, y1, z) => buffer(new Float32Array([x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z]));
@@ -76,7 +76,7 @@ export function View(canvas) {
   }
   function dressed(b) { // a body may bring, for each corner, how near it is to giving way and how far it bends
     const m = load(b.points);
-    if (b.near && !m.u) { m.u = buffer(b.near); m.d = buffer(b.bends); }
+    if (b.near && !m.u) { m.u = buffer(b.near); if (b.bends) m.d = buffer(b.bends); }
     return m;
   }
   const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -89,6 +89,19 @@ export function View(canvas) {
     const c = p.map((v, i) => v - cam.mid[i]), ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
     const X = ca * c[0] + sa * c[1], Y = -sa * c[0] + ca * c[1], w = 1 + (ce * Y - se * c[2]) / (3.4 * cam.radius);
     return [(X * k / (W / H) / w + 1) / 2 * W, (1 - (ce * c[2] + se * Y) * k / w - oy) / 2 * H];
+  }
+  function pick(x, y) { // the triangle seen at this place on the screen: { body, n, point }, the point in the body's own coordinates
+    const ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el), far = 3.4 * cam.radius, q = new Float64Array(9); let best = null, least = Infinity;
+    const u = (2 * x / W - 1) * (W / H) / k, v = (1 - 2 * y / H - oy) / k; // what lies there is u w to the right and v w up, with w its distance
+    for (const b of scene.bodies) if (b.show && b.picks) for (let p = b.points, i = 0; i < p.length; i += 9) {
+      for (let j = 0; j < 9; j += 3) { const c = p[i + j] + b.at[0] - cam.mid[0], d = p[i + j + 1] + b.at[1] - cam.mid[1], e = p[i + j + 2] + b.at[2] - cam.mid[2], Y = -sa * c + ca * d, w = 1 + (ce * Y - se * e) / far;
+        q[j] = (ca * c + sa * d) / w - u; q[j + 1] = (ce * e + se * Y) / w - v; q[j + 2] = w; }
+      const s = [q[3] * q[7] - q[6] * q[4], q[6] * q[1] - q[0] * q[7], q[0] * q[4] - q[3] * q[1]], all = s[0] + s[1] + s[2];
+      if (!all || s.some((a) => a / all < 0)) continue;
+      const f = s.map((a, j) => a / q[j * 3 + 2]), sum = f[0] + f[1] + f[2], w = all / sum; // seen in perspective, a far corner counts for less
+      if (w < least) { least = w; best = { body: b, n: i / 9, point: [0, 1, 2].map((a) => (p[i + a] * f[0] + p[i + 3 + a] * f[1] + p[i + 6 + a] * f[2]) / sum) }; }
+    }
+    return best;
   }
   const draw = () => { asked ||= requestAnimationFrame(paint); };
   function paint(now) {
@@ -115,7 +128,7 @@ export function View(canvas) {
       if (m.n) { gl.bindBuffer(gl.ARRAY_BUFFER, m.n); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(1);
       if (m.t) { gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(2);
       for (const [i, a, n] of [[3, m.u, 1], [4, m.d, 3]]) if (a) { gl.bindBuffer(gl.ARRAY_BUFFER, a); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(i);
-      gl.uniformMatrix4fv(at.pose, false, b.pose?.() ?? STILL); gl.uniform1f(at.bend, b.bend?.() ?? 0); gl.uniform3f(at.tint, ...(b.tint ?? [1, 1, 1]));
+      gl.uniformMatrix4fv(at.pose, false, b.pose?.() ?? STILL); gl.uniform1f(at.bend, b.bend?.() ?? 0); gl.uniform2f(at.load, ...(b.load?.() ?? [1, 0])); gl.uniform3f(at.tint, ...(b.tint ?? [1, 1, 1]));
       gl.uniform3f(at.at, ...where); gl.uniform1i(at.kind, kind); gl.uniform1f(at.alpha, alpha); gl.uniform1f(at.cut, cut); gl.drawArrays(gl.TRIANGLES, 0, m.count);
     };
     gl.disable(gl.DEPTH_TEST); go(mat, [0, 0, 0], 1); go(sheet, [0, 0, 0], 2);
@@ -136,7 +149,7 @@ export function View(canvas) {
     }
     scene.onframe?.(project);
   }
-  // bodies: [{id, points, at, ghost, cuts}], and if wanted pose() a matrix, tint, near and bends for each corner, bend() how much of it is shown; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
+  // bodies: [{id, points, at, ghost, cuts}], and if wanted pose() a matrix, tint, near and bends for each corner, bend() how much of it is shown, load() a factor and a start for near, picks where it can be tapped; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
   function set(next) {
     const old = new Map([...scene.bodies, ...scene.decals].map((b) => [b.id, b])), fade = [];
     const keep = (b) => { const was = old.get(b.id); old.delete(b.id); const it = { ...b, was: was ? see(was) : 0, seen: was ? see(was) : 0, show: 1 }; fade.push(it); return it; };
@@ -178,5 +191,5 @@ export function View(canvas) {
   };
   new ResizeObserver(draw).observe(canvas);
   canvas.addEventListener('webglcontextlost', () => location.reload());
-  return Object.assign(out, { gl, set, project, draw });
+  return Object.assign(out, { gl, set, project, pick, draw });
 }

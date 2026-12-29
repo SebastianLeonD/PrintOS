@@ -20,14 +20,14 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import lines, parts, pictures, shows, sizes
+from app import lines, parts, pictures, shows, sizes, tries
 from app.chat import Chat, kill
 from core import __main__ as printos
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
          "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
@@ -107,7 +107,7 @@ class App:
 
     def get(self, path, q):
         if path == "/api/parts":
-            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name), shows=shows.offered(name)) for name in parts.names()], gaps=parts.gaps(),
+            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name), shows=shows.offered(name), tries=tries.can(name)) for name in parts.names()], gaps=parts.gaps(),
                         phone=dict(can=bool(shutil.which("tailscale")), url=self.phone and f"https://{self.phone['host']}"))
         if path == "/api/shows":
             return shows.fetch(q.get("name", ""), q.get("run", ""), q.get("study"))
@@ -144,6 +144,8 @@ class App:
             self.chat(name).stop()
         elif path == "/api/forget":
             self.chat(name).forget()
+        elif path == "/api/keep":
+            tries.keep(name, body.get("id"), body.get("way"))
         elif path == "/api/slice":
             parts.slice_again(name, text or "Sliced again from the app", self.changed)
         elif path == "/api/change":
@@ -219,6 +221,8 @@ def handler(app):
                     return self.reply(200, pictures.read(q["id"]), "image/png" if q["id"].endswith("png") else "image/jpeg")
                 if body is None and url.path == "/api/lines":
                     return self.reply(200, lines.packed(q.get("name", ""), q.get("run", "")), "application/octet-stream", packed=True)
+                if body is not None and url.path == "/api/try":  # changes nothing, and is large
+                    return self.reply(200, tries.work_out(body.get("name", ""), body), packed=True)
                 self.reply(200, app.get(url.path, q) if body is None else app.post(url.path, body))
             except ConnectionError:
                 self.close_connection = True  # the page has gone

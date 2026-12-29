@@ -4,6 +4,7 @@ import * as byHand from '/sizes.js';
 import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
 export { $, ask, button, el, oops };
 const { Print } = await import('/print.js').catch(() => ({})); // an app that was started before this file existed does not serve it
+const { Tries } = await import('/try.js').catch(() => ({}));
 
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text, ...more) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; e.append(...more); return e; }
@@ -104,7 +105,7 @@ function measure(o) { // how wide and deep it really is, drawn beside it as on a
   return out;
 }
 
-const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
+const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, Tries, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
 async function stage() {
   const turn = ++drawing, tags = $('#tags');
   if (!view) { $('#wait').textContent = 'This browser can\'t show 3D.'; return; }
@@ -144,8 +145,8 @@ async function stage() {
   print.show(one?.bodies.length && !view.growing && !moves.on ? { name: p.name, run: one.run, number: number(one.run), lines: p.versions.find((v) => v.run === one.run)?.lines, bodies: one.bodies, models: before ? before.models : p.models, mid: one.mid, high, newest, heard: () => tall(high) } : null); tall(high);
   if (p && !one?.bodies.length) $('#wait').textContent = 'Nothing drawn yet';
   $('#stage canvas').onclick = (e) => {
-    if (open || view.cam.moved > 5) return;
-    const r = e.target.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; let best, least = Infinity;
+    if (view.cam.moved > 5) return;
+    const r = e.target.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; if (open) return moves.tap(x, y); let best, least = Infinity;
     for (const o of here) {
       const c = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => view.project([o.mid[0] + (i & 1 ? .5 : -.5) * o.size[0], o.mid[1] + (i & 2 ? .5 : -.5) * o.size[1], i & 4 ? o.size[2] : 0]));
       const [l, t, rr, bb] = [Math.min(...c.map((q) => q[0])), Math.min(...c.map((q) => q[1])), Math.max(...c.map((q) => q[0])), Math.max(...c.map((q) => q[1]))];
