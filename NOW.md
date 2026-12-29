@@ -17,7 +17,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 - "Checks passed" says nothing about fit or strength.
 
 ## Not tried yet
-Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
+A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
 1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.

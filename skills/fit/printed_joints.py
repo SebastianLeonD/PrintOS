@@ -1,4 +1,7 @@
-"""Hinges and a snap clip that were printed on one A1 (0.4 mm nozzle, white PLA, 0.2 mm layers, 4 walls) and worked.
+"""Hinges and a snap clip that were printed on one A1 (0.4 mm nozzle, white PLA, 0.2 mm layers) and worked.
+
+Settings then, for project.json: wall_loops 4, sparse_infill_density 20%, enable_support false, brim_type no_brim. A brim or a support
+in the gap could lock a hinge.
 
 Copy this file into the project's inputs/ and import it there. Join your own shapes to the parts with +. Everything lies as it
 was printed, bottom on z = 0. Do not turn or scale it: another size or pose is a new design that needs its own test print.
@@ -28,7 +31,9 @@ def hinge(kind):
     """Two leaves, printed in one piece lying open: (one at y > 0, one at y < 0). They turn about x at y = 0, z = AXIS.
 
     "stays" keeps its angle, tried with a leaf of about 1 g only. "swings" turns freely. Join a lid to the outer edge of a leaf,
-    y beyond REACH, and keep it clear of the barrel. Folded shut, the top faces stay 2 x (AXIS - THICK) = 1.2 mm apart."""
+    y beyond REACH, and keep it clear of the barrel. Folded shut, the top faces stay 2 x (AXIS - THICK) = 1.2 mm apart.
+    For flat things: what stands on one leaf and what it folds onto may together be at most 2 x AXIS = 7.2 mm high, or they hit.
+    A box with walls needs its axis at the rim, which is another hinge and needs its own test."""
     g, a, b = HINGES[kind], 7.0, LONG - 7.0
     one = _box((0, LONG), (REACH, REACH + LEAF), (0, THICK))
     for low, high in ((0, a), (b, LONG)):
@@ -47,7 +52,8 @@ def hinge(kind):
 
 
 def clip(hook=1.2):
-    """Two springy arms that point to +y, on a base 18 x 10 mm at y < 0."""
+    """Two springy arms that point to +y, on a base 18 x 10 mm at y < 0. It goes in and holds along y only.
+    Nothing keeps it from lifting out of the socket, up or down, so it cannot latch a lid that folds on the hinge above."""
     if hook not in HOOKS:
         raise ValueError(f"only hooks of {HOOKS} mm were printed")
     start = LIP + 0.2

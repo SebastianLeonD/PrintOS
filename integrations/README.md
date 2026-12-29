@@ -18,6 +18,7 @@ The server refuses to send the access code unless the printer's certificate is s
 [Studio](https://github.com/amywork777/studio) (MIT, tested with 0.1.23 on macOS) is an app around text-to-cad: chat with an AI, and change the same design script by hand. It needs no setup in PrintOS.
 
 - In Studio, import the project's own folder, `Projects/NAME`. Edit the script in `inputs/`, never the copies in `runs/`. Then `slice` as always.
+- Tried with Studio's own editing engine, not yet by hand in its window: change a named size, drill a hole, draw a sketch and cut it, with edits in the script in between. All of it reaches the sliced part. `tests/test_studio.py` repeats this; run it after a Studio update.
 - Studio keeps its own `project.json` in `~/studio-projects`, so it does not touch the one from PrintOS.
 - The AI inside Studio reads the instruction files in the folder and above it, not your personal ones. Put an `AGENTS.md` above your projects that sends it to PrintOS's `AGENTS.md`, and a `CLAUDE.md` with the line `@AGENTS.md`. For Codex both must be inside the same git repository as the project.
 - Where Studio is installed, PrintOS builds with Studio's `cad`, on a server of its own that cannot download (port 3346, files in `~/.printos`). The released `cad` cannot build sketches drawn in Studio. Keep `uv.toml` files out of the folders above a design: `cad` then downloads a separate 240 MB environment for it. `python3 -m core cad ...` runs the right one by hand.
