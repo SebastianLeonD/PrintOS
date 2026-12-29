@@ -32,7 +32,7 @@ const date = (d) => { const t = new Date(d.replace(' ', 'T')); return isNaN(t) ?
 const length = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.round(m)} min`;
 const view = View($('#stage canvas'));
 const print = view && Print ? Print(view, $('#key'), (name, run) => ask(`/api/lines?name=${encodeURIComponent(name)}&run=${run}`)) : { show() {}, at() {}, minutes: () => null };
-let parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
+let known = false, parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
 const part = () => parts.find((p) => p.name === open);
 const number = (run) => +run.slice(4);
 const older = (p) => look && look !== p?.shape ? p?.versions.find((v) => v.run === look && v.models?.length) : null; // the earlier version that is being looked at
@@ -183,6 +183,7 @@ function side() {
   room();
 }
 function home(h, s) {
+  if (!known) { h.append(el('h1', '', 'Opening')); h.append(el('p', 'verdict quiet', 'Reading your parts. The first time takes a few seconds.')); return; }
   const here = parts.filter((p) => !p.away), gone = parts.filter((p) => p.away), needs = here.filter(wants), works = here.filter((p) => p.chat === 'works' || p.job?.busy);
   h.append(el('h1', '', needs.length ? `${needs.length} part${needs.length > 1 ? 's need' : ' needs'} you` : here.length ? 'All printed' : 'An empty plate'));
   h.append(el('p', 'verdict quiet', here.length ? 'White is printed. See-through is still to print.' : 'Describe something you want, and it will stand here.'));
@@ -351,7 +352,7 @@ typing.onfocus = () => { if (phone.matches && !level) { level = 1; room(); } };
 
 // ---- where we are
 async function load() {
-  try { ({ parts, gaps, phone: reach } = await ask('/api/parts')); } catch (e) { return oops(e); }
+  try { ({ parts, gaps, phone: reach } = await ask('/api/parts')); known = true; } catch (e) { return oops(e); }
   if (open && !part()) return go('');
   for (const p of parts) if (p.name !== open) heed(p.name, p.title, p.chat);
   side(); await stage();
