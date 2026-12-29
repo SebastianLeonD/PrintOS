@@ -36,6 +36,32 @@ def size(points):
     return [round(max(p[i] for p in points) - min(p[i] for p in points), 2) for i in range(3)]
 
 
+def across(points, axis, at):
+    """Follow a line along the axis through a point, both ways, to the nearest surfaces.
+    Return the distance between them, and whether there is plastic or a gap in between."""
+    u, v = (axis + 1) % 3, (axis + 2) % 3
+    below, above = None, None
+    for i in range(0, len(points), 3):
+        a, b, c = points[i:i + 3]
+        area = (b[u] - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (b[v] - a[v])
+        if abs(area) < 1e-12:
+            continue  # seen edge on
+        s = ((at[u] - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (at[v] - a[v])) / area
+        t = ((b[u] - a[u]) * (at[v] - a[v]) - (at[u] - a[u]) * (b[v] - a[v])) / area
+        if min(s, t, 1 - s - t) < -1e-9:
+            continue
+        away = a[axis] + s * (b[axis] - a[axis]) + t * (c[axis] - a[axis]) - at[axis]
+        if abs(away) < 1e-4:
+            raise ValueError("the point lies on a surface. Move it into the hole or into the plastic")
+        if away > 0 and (above is None or away < above[0]):
+            above = away, area > 0  # this side faces along the line, so the line leaves plastic here
+        if away < 0 and (below is None or away > below):
+            below = away
+    if below is None or above is None:
+        raise ValueError("no surface on both sides of the point")
+    return above[0] - below, "plastic" if above[1] else "gap"
+
+
 def write(path, points):
     with path.open("wb") as f:
         f.write(bytes(80) + struct.pack("<I", len(points) // 3))

@@ -19,7 +19,6 @@ Reading status from a real printer, other printers, Linux and Windows, more than
 
 ## Next, in order
 1. Measure the printer: a fit test is being printed, and a test of layer strength is ready. Put its answers in `core/strength.py` and `knowledge/fits.md`, marked as one printer.
-2. State what the owner asked for as sizes that `slice` measures on the finished model, so a wrong design is caught too.
-3. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
-4. Lighter shapes from strength results.
-5. Rebuild a part from photos and a few measurements.
+2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
+3. Lighter shapes from strength results.
+4. Rebuild a part from photos and a few measurements.

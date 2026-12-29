@@ -47,6 +47,17 @@ def load(project):
             ("settings", lambda v: isinstance(v, dict), "named values")):
         if key not in config or not good(config[key]):
             raise ValueError(f"{key} in project.json must be {wanted}")
+
+    def asked(size):
+        return (isinstance(size, dict) and set(size) <= {"what", "mm", "along", "at", "model", "within"}
+                and isinstance(size.get("what"), str) and size.get("along") in ("X", "Y", "Z")
+                and all(type(v) in (int, float) and 0 < v < 1e4 for v in (size.get("mm"), size.get("within", 0.1)))
+                and ("at" not in size or isinstance(size["at"], list) and len(size["at"]) == 3
+                     and all(type(v) in (int, float) and abs(v) < 1e4 for v in size["at"]))
+                and size.get("model", *config["models"][:1]) in config["models"])
+    if not isinstance(config.get("sizes", []), list) or not all(map(asked, config.get("sizes", []))):
+        raise ValueError('sizes in project.json must be a list such as [{"what": "hole for the pin", "mm": 8.2, "along": "X", '
+                         '"at": [0, 0, 5]}]. See skills/design/SKILL.md')
     kinds = {"wall_loops": r"\d+", "sparse_infill_density": r"\d+(\.\d+)?%", "enable_support": r"[01]"}
     examples = {"wall_loops": "a whole number", "sparse_infill_density": 'a percentage, such as "15%"', "enable_support": "true or false"}
     for key, value in config["settings"].items():
@@ -149,6 +160,25 @@ def build(project, config, folder):
     return models
 
 
+def measure(config, models):
+    """Measure the finished models where project.json says, and refuse if one is not what was asked for."""
+    lines, wrong = [], []
+    for size in config.get("sizes", []):
+        axis = "XYZ".index(size["along"])
+        points = stl.read(models[config["models"].index(size.get("model", config["models"][0]))])
+        try:
+            found, kind = stl.across(points, axis, size["at"]) if "at" in size else (stl.size(points)[axis], "whole model")
+            line = f"{size['what']}: asked {size['mm']} mm, measured {found:.2f} mm along {size['along']} ({kind})"
+            good = abs(found - size["mm"]) <= size.get("within", 0.1) + 1e-6
+        except ValueError as exc:
+            line, good = f"{size['what']}: {exc}", False
+        lines.append(line)
+        wrong += [] if good else [line]
+    if wrong:
+        raise ValueError("The model is not the size that was asked for, so nothing was sliced.\n" + "\n".join(wrong))
+    return lines
+
+
 def place(models, folder, degrees):
     sizes, placed = {}, []
     for i, model in enumerate(models):
@@ -179,7 +209,9 @@ def slice_run(project, config, why):
     report(project, config)  # so the page never shows the older run as current if this one is stopped
     try:
         presets, want = slicer.configure(before["profile"], config["settings"])
-        placed, run["sizes"] = place(build(project, config, folder), folder, config["rotate"])
+        models = build(project, config, folder)
+        run["measured"] = measure(config, models)
+        placed, run["sizes"] = place(models, folder, config["rotate"])
         plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
         for path in placed:
             path.unlink()
@@ -235,6 +267,7 @@ def summary(run):
              f"{used['printer']}, {used['filament']} {used['colour']}, {used['plate']}",
              "Settings: " + ", ".join(f"{k} {v}" for k, v in choices["settings"].items())]
     lines += [f"{name}: {' x '.join(map(str, size))} mm as it sits on the plate" for name, size in run["sizes"].items()]
+    lines += run.get("measured") or ["No sizes under sizes in project.json, so nothing compared the model with the request"]
     if not choices["build"]:
         lines.append("Models used as given, not rebuilt from a design script")
     return lines
@@ -493,7 +526,7 @@ def main(argv=None):
         raise ValueError("Keep projects outside the PrintOS folder, which is public")
     if args.command == "new":
         (project / "inputs").mkdir(parents=True)
-        save(project / "project.json", dict(request=args.request, profile="a1", profile_changes={}, build=[], models=[],
+        save(project / "project.json", dict(request=args.request, profile="a1", profile_changes={}, build=[], models=[], sizes=[],
                                             rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))
         print(f"Created {project}. Put the design in inputs/ and fill in project.json. See skills/design/SKILL.md")
     config = load(project)

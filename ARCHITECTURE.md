@@ -10,6 +10,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## A project (kept outside this repository)
 - `project.json`: request, build command, models, settings, rotation. `inputs/`: design source.
+- `sizes` in `project.json`: what the owner asked for. `measure` compares it with the exported model before slicing, so a design script cannot vouch for itself.
 - `runs/run-0001/`: `source/` as it was, `run.json`, `slice.3mf`, `preview.png`, logs. The highest number is the current one.
 - `log.json`: notes, results, handovers, overrides. `replaced/`: files that `ready` replaced. `PROJECT.md`: generated from all of these.
 

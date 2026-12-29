@@ -5,6 +5,7 @@ Instructions, knowledge and one tool that let any AI agent prepare 3D prints pro
 You say "make me a clip for this cable". The agent designs it, tries it in several poses, slices it in Bambu Studio, and gives you a file to print with a picture and the numbers. PrintOS makes sure of the parts agents forget:
 
 - **The file matches the design.** Every slice rebuilds the model from its source, so an old export cannot slip through.
+- **The model is the size you asked for.** Holes, walls and lengths are measured on the finished model, not taken from the design script.
 - **The settings are really in the file.** Walls, infill, supports, filament and plate are read back from the sliced file.
 - **Nothing is printed over thin air.** Lines that start in mid-air, stick out or span too far are found in the print path itself.
 - **A failed check blocks the file.** On a Mac, only a click by you in a window can let it through, and that is recorded.

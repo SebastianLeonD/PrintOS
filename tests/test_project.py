@@ -342,6 +342,92 @@ class Project(Workbench):
         self.assertIn("fake slicer failure", self.run_("orient", FAKE_FAIL="1"))
 
 
+def box(x, y, z, inside_out=False):
+    """Twelve triangles from three (low, high) pairs. Inside out, it is a hollow."""
+    out = []
+    for axis, pair in enumerate((x, y, z)):
+        for end, level in enumerate(pair):
+            u, v = ((y, z), (z, x), (x, y))[axis]
+            ring = [(u[0], v[0]), (u[1], v[0]), (u[1], v[1]), (u[0], v[1])]
+            if (end == 0) != inside_out:
+                ring.reverse()
+            corners = []
+            for a, b in ring:
+                p = [0, 0, 0]
+                p[axis], p[(axis + 1) % 3], p[(axis + 2) % 3] = level, a, b
+                corners.append(tuple(p))
+            out += [corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]
+    return out
+
+
+class Sizes(Workbench):
+    # A 40 x 20 x 10 block with a hollow from 5 to 13 in X, 6 to 11 in Y and 2 to 8 in Z.
+    BLOCK = box((0, 40), (0, 20), (0, 10)) + box((5, 13), (6, 11), (2, 8), inside_out=True)
+
+    def ask(self, *sizes, ok=True):
+        self.config(sizes=list(sizes))
+        return self.run_("slice", "--why", "x", ok=ok)
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+        stl.write(self.p / "inputs/clip.stl", self.BLOCK)
+
+    def test_right_sizes_pass_and_are_shown(self):
+        said = self.ask(dict(what="length", mm=40, along="X"), dict(what="depth", mm=20, along="Y"),
+                        dict(what="hollow", mm=8, along="X", at=[9, 8, 5]), dict(what="hollow deep", mm=5, along="Y", at=[9, 8, 5]),
+                        dict(what="hollow high", mm=6, along="Z", at=[9, 8, 5]),
+                        dict(what="wall", mm=5, along="X", at=[2, 8, 5]), dict(what="floor", mm=2, along="Z", at=[9, 8, 1]))
+        for line in ("length: asked 40 mm, measured 40.00 mm along X (whole model)", "hollow: asked 8 mm, measured 8.00 mm along X (gap)",
+                     "wall: asked 5 mm, measured 5.00 mm along X (plastic)", "floor: asked 2 mm, measured 2.00 mm along Z (plastic)"):
+            self.assertIn(line, said)
+            self.assertIn(line, self.page())
+
+    def test_slanted_surfaces(self):
+        # A corner cut from a cube, 12 mm along each edge: its sloping side is where x + y + z = 12.
+        a, b, c, d = (0, 0, 0), (12, 0, 0), (0, 12, 0), (0, 0, 12)
+        stl.write(self.p / "inputs/clip.stl", [a, c, b, a, b, d, a, d, c, b, c, d])
+        self.ask(dict(what="x", mm=7, along="X", at=[1, 3, 2], within=0.01, model="clip.stl"),
+                 dict(what="y", mm=9, along="Y", at=[1, 3, 2], within=0.01), dict(what="z", mm=8, along="Z", at=[1, 3, 2], within=0.01))
+
+    def test_wrong_sizes_block(self):
+        hole = dict(what="hollow", along="X", at=[9, 8, 5])
+        said = self.ask(dict(what="length", mm=40, along="X"), hole | dict(mm=8.2), ok=False)
+        self.assertIn("hollow: asked 8.2 mm, measured 8.00 mm", said)
+        self.assertNotIn("length", said)
+        self.assertFalse(list(self.p.glob("runs/*/slice.3mf")))
+        self.assertIn("NOT ready", self.page())
+        self.run_("ready", self.target, ok=False)
+        self.ask(hole | dict(mm=8.1))
+        self.ask(hole | dict(mm=7.9))
+        self.ask(hole | dict(mm=8.2, within=0.2))
+        self.ask(hole | dict(mm=8.05, within=0.02), ok=False)
+        self.assertIn("no surface on both sides", self.ask(hole | dict(mm=8, at=[60, 8, 5]), ok=False))
+        self.assertIn("lies on a surface", self.ask(hole | dict(mm=8, at=[5, 8, 5]), ok=False))
+
+    def test_sizes_are_measured_before_turning_and_on_the_named_model(self):
+        stl.write(self.p / "inputs/other.stl", box((0, 7), (0, 7), (0, 7)))
+        self.config(models=["clip.stl", "other.stl"], rotate=[0, 90, 0])
+        self.ask(dict(what="a", mm=40, along="X"), dict(what="b", mm=7, along="X", model="other.stl"))
+        self.ask(dict(what="b", mm=40, along="X", model="other.stl"), ok=False)
+
+    def test_changing_or_leaving_out_sizes_is_noticed(self):
+        self.assertIn("nothing compared the model", self.ask())
+        self.config(sizes=[dict(what="a", mm=41, along="X")])
+        self.assertIn("Slice again", self.run_("status", ok=False))
+
+    def test_mistakes_are_explained(self):
+        good = dict(what="a", mm=40, along="X")
+        for wrong in ({"mm": "40"}, {"mm": 0}, {"mm": True}, {"along": "x"}, {"at": [1, 2]}, {"at": [1, 2, "3"]}, {"model": "gone.stl"},
+                      {"within": -1}, {"what": None}, {"tolerance": 1}):
+            with self.subTest(wrong):
+                self.assertIn("sizes in project.json must be", self.ask(good | wrong, ok=False))
+        self.config(sizes="40", models=[])
+        self.assertIn("sizes in project.json must be", self.run_("slice", "--why", "x", ok=False))
+        self.config(sizes=[good])
+        self.assertIn("sizes in project.json must be", self.run_("slice", "--why", "x", ok=False))
+
+
 class Search(unittest.TestCase):
     def test_everyday_words_find_something(self):
         for word in ("tolerance", "warping", "overhang", "hinge", "PETG", "elephant foot", "stringing"):
