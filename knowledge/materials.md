@@ -12,7 +12,7 @@ Temperatures below are starting points; the filament maker's profile wins.
 
 ## PLA: default. Easy, stiff, poor heat resistance
 - Nozzle 190 to 230 C; bed 35 to 45 C per data sheet [TDS]; Bambu wiki says 55 to 65 C on textured PEI [BWARP]
-- Dry 55 C, 8 h [TDS]. Softens near 57 C [TDS]
+- Dry 50 C, 8 h [TDS]. Softens near 57 C [TDS]
 
 ## PETG: tougher, more heat resistant (below 80 C), outdoor mostly fine [PPETG]
 - Prusa: nozzle 230 to 240 C, bed 85 to 90 C [PPETG] (Bambu profiles may differ)
@@ -39,4 +39,4 @@ Temperatures below are starting points; the filament maker's profile wins.
 [BFAQ]: https://wiki.bambulab.com/en/a1/manual/faq
 [BWARP]: https://wiki.bambulab.com/en/filament-acc/filament/print-quality/warping-falling-off-collapsing
 [BTPU]: https://wiki.bambulab.com/en/knowledge-sharing/tpu-printing-guide
-[TDS]: https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf
+[TDS]: https://store.bblcdn.com/s6/default/998fb7f07b4a42cd8b1291385043f4c0/Bambu_PLA_Basic_Technical_Data_Sheet_bf3411ce-be39-4db7-9669-1b4671d2196b.pdf

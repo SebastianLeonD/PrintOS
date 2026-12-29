@@ -405,7 +405,7 @@ def test_strength(project, config, step, study, limits):
             raise ValueError("Only PLA's strength is built in. Give --limits ALONG,ACROSS in MPa from the filament's data sheet")
         limits = strength.PLA
     if len(limits) != 2 or not all(0 < v < math.inf for v in limits):
-        raise ValueError("--limits needs two strengths in MPa: along the layers, then across them, such as 37,16")
+        raise ValueError("--limits needs two strengths in MPa: along the layers, then across them, such as 31,14")
     choose_cad()
     if not shutil.which("cad"):
         raise ValueError("This needs text-to-cad. With the owner's yes: uv tool install cad==0.11.30, then cad telemetry off")

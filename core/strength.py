@@ -8,9 +8,9 @@ import re
 
 from core import stl
 
-# MPa. Bambu's PLA Basic data sheet, low ends: 37 along the layers, 32 across, for solid annealed samples.
+# MPa. Bambu's PLA Basic data sheet V3.0, low ends: 31 along the layers, 28 across, for solid annealed samples.
 # Other sources find printed layers far weaker across, so half is used. A cautious choice, not a measurement.
-PLA = (37, 16)
+PLA = (31, 14)
 NEAR = 2.0  # mm: a held face is infinitely stiff in the model, which makes false peaks right beside it
 
 

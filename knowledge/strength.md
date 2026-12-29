@@ -33,13 +33,18 @@ Use when: a part must carry load, hold a screw, bend, or live somewhere warm.
 - Not for a parked car, near heaters or hot liquids. Outdoors is a poor fit (UV, heat) [PRUSAMENT].
 
 ## Pose and load
-- PLA Basic pulled apart: 39 MPa along layers, 35 across, solid annealed samples [TDS]. Real prints can be far weaker across.
+- PLA Basic pulled apart: 35 +- 4 MPa along layers, 31 +- 3 across, solid annealed samples [TDS]. Real prints can be far weaker across.
 - Compare poses for a real load with the `strength` command.
 
 ## Creep (slow sag under steady load)
-- PLA parts creep; print settings change how fast [CREEP].
-- Safe long-term stress: no source found, test it. Load a sample for days and measure.
+- PLA parts creep. Held bent for 170 h at 20 C, one solid bar lost over 40% of its stiffness and was still moving [CREEP].
+- Safe long-term stress: no source found, test it. A strength answer is for one steady push, not for months.
+  One paper has printed PLA breaking within 3 h at 15 MPa, but its creep rates cannot be right, so it is not used here. Load a sample for days and measure.
 - For springs, clamps and always-loaded hooks: lower the stress, or use another material and test.
+
+## Load that comes and goes
+- Solid printed PLA pulled again and again: about 10% of its strength lasted 2 million times, in 95 of 100 [FAT].
+  Our sums from its curve: 60% for 100 times, 40% for 1,000, 26% for 10,000. Flat samples, so not for layers pulled apart.
 
 ## Sources
 [FDM]: https://www.hubs.com/knowledge-base/how-design-parts-fdm-3d-printing/
@@ -48,5 +53,6 @@ Use when: a part must carry load, hold a screw, bend, or live somewhere warm.
 [INF]: https://www.hubs.com/knowledge-base/selecting-optimal-shell-and-infill-parameters-fdm-3d-printing/
 [PMOD]: https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135
 [PRUSAMENT]: https://prusament.com/materials/pla/
-[TDS]: https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf
-[CREEP]: https://pmc.ncbi.nlm.nih.gov/articles/PMC7764475/
+[TDS]: https://store.bblcdn.com/s6/default/998fb7f07b4a42cd8b1291385043f4c0/Bambu_PLA_Basic_Technical_Data_Sheet_bf3411ce-be39-4db7-9669-1b4671d2196b.pdf
+[CREEP]: https://arxiv.org/html/2302.11240v2
+[FAT]: https://eprints.whiterose.ac.uk/id/eprint/133457/1/1-s2.0-S2452321618300076-main.pdf

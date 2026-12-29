@@ -131,22 +131,22 @@ class Command(test_project.Workbench):
     def test_strength_of_each_pose(self):
         self.ready_to_test()
         said = self.run_("strength", "clip.step", "load.json", PATH=self.path)
-        # 4 MPa: upright 16 / 4 between layers, lying down 37 / 4 in the plastic. The 99 sits on a held face.
-        self.assertRegex(said, r"(?m)^0,0,0 +4\.0  between layers, 4\.0 MPa near \(2, 2, 2\)  <- now$")
-        self.assertRegex(said, r"(?m)^90,0,0 +9\.2  in the plastic")
+        # 4 MPa: upright 14 / 4 between layers, lying down 31 / 4 in the plastic. The 99 sits on a held face.
+        self.assertRegex(said, r"(?m)^0,0,0 +3\.5  between layers, 4\.0 MPa near \(2, 2, 2\)  <- now$")
+        self.assertRegex(said, r"(?m)^90,0,0 +7\.7  in the plastic")
         self.assertEqual(json.loads((self.root / "study").read_text()),
                          {"fixtures": [{"faces": ["clip/face 1"]}], "loads": [{"faces": ["clip/face 2", "kept"]}]})
         self.assertIn("at 0,0,8: plane, normal +Z, 9 mm2", said)
         self.assertIn("reads up to 99.0 MPa", said)
         self.assertIn("It moves a lot", said)
         self.assertNotIn("hidden", said)
-        self.assertIn("strength run-0001: 4.0 times what load.json needs", self.page())
+        self.assertIn("strength run-0001: 3.5 times what load.json needs", self.page())
         self.assertEqual(list(self.p.glob("runs/*/strength/ccx.*")), [])
         self.assertRegex(self.run_("strength", "clip.step", "load.json", "--limits=40,2", PATH=self.path), r"0,0,0 +0\.5  between")
         self.run_("status")
 
     def test_just_under_three_does_not_read_as_three(self):
-        (self.root / "dat").write_text(DAT.replace("4.0E+00", "5.4E+00"))  # 16 / 5.4 = 2.963
+        (self.root / "dat").write_text(DAT.replace("4.0E+00", "4.7E+00"))  # 14 / 4.7 = 2.979
         self.ready_to_test()
         self.assertRegex(self.run_("strength", "clip.step", "load.json", PATH=self.path), r"(?m)^0,0,0 +2\.9 ")
         self.assertIn("2.9 times", self.page())

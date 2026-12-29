@@ -25,7 +25,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **What is missing is found from the surface.** Every square millimetre or so of each model must have plastic within 0.5 to 1 mm; up to 2 mm2 may be missing, because the tip of a point always is.
 - **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
 - **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.
-- **Strength across layers is taken as 16 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
+- **Strength across layers is taken as 14 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
 
 ## Known limits
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.

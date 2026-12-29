@@ -14,6 +14,7 @@ Upright 8 mm pin in upright holes 10 mm deep, 0.2 mm layers, 4 walls, no hole co
 - Holes lying on their side, same pin, 10 mm deep: 0.10 mm per side goes in and out with very little force, 0.15 slides freely, 0.20 and 0.30 show a gap. So use the upright numbers there too, or one step tighter.
   Their top edge comes out slightly chipped. Where it shows or guides something, make the top a point (teardrop).
 - Hinges and clips printed on this printer: [joints.md](joints.md). Not covered: other filament, other sizes.
+- The slicer keeps gaps to within 0.01 mm of the drawing (13 gaps looked up in its print path). A tighter fit than drawn comes from the plastic, so change the drawing, not the slicer.
 
 ## Starting values (FDM)
 - Press fit, printed to printed: no source found, test it. Coupon 0.0 to 0.15 mm per side.

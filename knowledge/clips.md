@@ -32,6 +32,6 @@ Use when: a snap hook must bend in, click and hold. Command: `clip`. Shapes and 
 [PULL]: https://www.torontomu.ca/content/dam/frames/publications/Fayazbakhsh_Movahedi_Kalman_2019.pdf
 [BEND]: https://pmc.ncbi.nlm.nih.gov/articles/PMC6926899
 [BUILD]: https://www.mdpi.com/1996-1944/17/23/5951
-[TDS]: https://cdn.shopify.com/s/files/1/0380/5149/files/Bambu_PLA_Basic_Technical_Data_Sheet.pdf
+[TDS]: https://store.bblcdn.com/s6/default/998fb7f07b4a42cd8b1291385043f4c0/Bambu_PLA_Basic_Technical_Data_Sheet_bf3411ce-be39-4db7-9669-1b4671d2196b.pdf
 [REST]: https://api.crossref.org/works/10.1177/1464420720978997
 [SLIDE]: https://atna-mam.utcluj.ro/index.php/Acta/article/download/2329/1791
