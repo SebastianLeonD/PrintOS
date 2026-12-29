@@ -53,7 +53,7 @@ class App:
             if event.get("pictures"):
                 try:
                     pictures.keep(name, event["pictures"], event["text"])
-                except (OSError, ValueError, KeyError) as exc:
+                except Exception as exc:
                     moved.add("error", f"The pictures could not be kept with the part: {exc}")
         return moved
 
@@ -95,7 +95,12 @@ class App:
 
     def doing(self, name):
         chat = self.chats.get(name)
-        return "asks" if chat and chat.waiting else "works" if chat and chat.busy else None
+        return "asks" if chat and chat.waiting else "works" if chat and chat.busy or self.made(name) else None
+
+    def made(self, name):
+        """Whether the chat of the first screen is at work on this part: it came while that chat was busy."""
+        first = self.chats.get("")
+        return bool(first and first.busy and name not in first.known)
 
     def busy(self):
         return [name for name, c in self.chats.items() if c.busy] + [name for name, job in parts.jobs.items() if job["busy"]]
@@ -128,7 +133,9 @@ class App:
             chat.moved = None
             chat.send(text, sent, later=body.get("later") is True)
         elif path == "/api/back":
-            return self.chat(name).take_back()
+            return self.chat(name).take_back(body.get("got"))
+        elif path == "/api/again":
+            self.chat(name).again()
         elif path == "/api/answer":
             if body.get("answer") not in ("yes", "no", "design"):
                 raise ValueError("Answer yes or no")
@@ -140,7 +147,10 @@ class App:
         elif path == "/api/slice":
             parts.slice_again(name, text or "Sliced again from the app", self.changed)
         elif path == "/api/change":
-            sizes.make(name, body, self.chat(name), self.changed)
+            with self.chat("").lock:  # it may be making this very part
+                if self.made(name):
+                    raise ValueError("Claude is still making this part. Wait until it answers")
+                sizes.make(name, body, self.chat(name), self.changed)
         elif path == "/api/result":
             if not text:
                 raise ValueError("Say how it came out")
@@ -261,6 +271,8 @@ def main():
             if not window:
                 webbrowser.open(url)
             return
+    for name in parts.names():
+        sizes.mend(name)
     app = App()
     server = Server(("127.0.0.1", 0), handler(app))
     app.port = server.server_port

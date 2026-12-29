@@ -485,8 +485,8 @@ def test_strength(project, config, step, study, limits):
     _, times, where, *_ = results[0]
     try:
         save(out / "strain.json", json.dumps(dict(holds=min(times, 99), where=where, **strength.picture(out, now, limits))))
-    except (KeyError, ValueError) as exc:  # the answer below stands without it
-        print(f"The app cannot show this in colours: the solver's file misses {exc}")
+    except Exception as exc:  # the answer below stands without it
+        print(f"The app cannot show this in colours: {type(exc).__name__} {exc}")
     for path in out.glob("ccx.*"):
         path.unlink()  # tens of megabytes, and made again in seconds
     with alone(project):

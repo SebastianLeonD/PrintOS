@@ -27,6 +27,9 @@ open("a.stl", "w").write("solid")
 '''
 
 
+REAL = parts.slice_again
+
+
 class Hand(test_app.Served):
     ask = test_app.Page.ask
 
@@ -70,6 +73,50 @@ class Hand(test_app.Served):
         self.assertEqual([f["id"] for f in self.hand()["fields"] if f["first"]], ["make.py:AXIS"])
         self.config(sizes=[])
         self.assertEqual(sum(f["first"] for f in self.hand()["fields"]), 6)
+
+    def test_a_change_cut_off_halfway_is_put_back_at_the_next_start(self):
+        self.config(sizes=[])
+        (self.one / "inputs/b.py").write_text("OLD = 1\n")
+        old = {p.name: p.read_bytes() for p in (self.one / "inputs").iterdir()}
+        config = (self.one / "project.json").read_bytes()
+        new, real, count = {"make.py": b"NEW = 1\n", "b.py": b"NEW = 2\n", "c.py": b"NEW = 3\n"}, sizes.place, []
+
+        def cut(path, data):  # as when the app is ended: the tidying up fails as well
+            if path.parent == self.one / "inputs":
+                count.append(path)
+                if len(count) >= 2:
+                    raise Ended
+            real(path, data)
+
+        class Ended(BaseException):
+            pass
+
+        def crash():
+            count.clear()
+            with mock.patch.object(sizes, "place", cut), self.assertRaises(Ended):
+                sizes.change(self.one, sizes.state(self.one), new, printos.read(self.one / "project.json"), "x")
+        crash()
+        self.assertNotEqual({p.name: p.read_bytes() for p in (self.one / "inputs").iterdir() if p.suffix == ".py"}, old)
+        sizes.mend("one")
+        self.assertEqual({p.name: p.read_bytes() for p in (self.one / "inputs").iterdir() if p.suffix == ".py"}, old)
+        self.assertEqual((self.one / "project.json").read_bytes(), config)
+        self.assertIn("cut off halfway", printos.history(self.one)[-1]["text"])
+        crash()
+        (self.one / "inputs/b.py").write_text("MINE = 9\n")  # someone went on with it before the app came back
+        sizes.mend("one")
+        self.assertEqual((self.one / "inputs/b.py").read_text(), "MINE = 9\n")
+        sizes.mend("one")  # said once
+        self.assertEqual(sum("cut off" in e["text"] for e in printos.history(self.one)), 2)
+
+    def test_nothing_goes_below_zero_unasked(self):
+        self.script.write_text("SHIFT = 0\nprint(SHIFT)\n")
+        self.refused("it is 0 now", do="sizes", sizes={"make.py:SHIFT": "-5"})
+
+    def test_a_refused_change_leaves_no_trace_of_a_slice(self):
+        with mock.patch.object(parts, "jobs", {}):
+            with self.assertRaises(ValueError):
+                REAL(self.one.name, "x", print, mock.Mock(side_effect=ValueError))
+            self.assertEqual(parts.jobs, {})
 
     def test_only_the_numbers_change(self):
         self.script.chmod(0o755)

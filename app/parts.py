@@ -166,7 +166,10 @@ def slice_again(name, why, done, first=None):
         try:
             first()
         except BaseException:
-            jobs[name] = before
+            if before:
+                jobs[name] = before
+            else:
+                del jobs[name]
             raise
 
     def work():

@@ -161,14 +161,14 @@ const fold = (name, sum, ...inside) => { const d = el('details'); d.append(el('s
 const pairs = (rows) => { const d = el('dl'); for (const [a, b] of rows) if (b != null && b !== '') d.append(el('dt', '', a), el('dd', '', String(b))); return d; };
 const row = (title, text, act, cls = '') => { const b = button(`item ${cls}`, '', act); b.append(el('b', '', title), el('span', 'quiet', text)); return b; };
 const NEXT = { ready: 'Print it, then say how it came out.', checked: 'Passed. Get it ready, or put it away.', blocked: 'Something has to be fixed first.', empty: 'Say in its chat what is missing.', broken: 'Its records can\'t be read.' };
-const tools = { el, button, fold, oops, again: () => side(), ask: (body) => ask('/api/change', { name: open, seen: part().hand.seen, ...body }), load: () => load() };
+const tools = (p) => ({ el, button, fold, oops, again: () => side(), ask: (body) => ask('/api/change', { name: p.name, seen: p.hand.seen, ...body }), load: () => load() }); // of the design as this sheet shows it, not as it is by now
 const TESTS = { strength: 'strength', motion: 'moving parts' };
 
 function versionRow(p, v) { // one version in the fold. What can be done with it goes under its line
   const about = `${v.state === 'done' ? v.problems ? 'Problems found' : 'Passed' : `${v.state[0].toUpperCase()}${v.state.slice(1)}`}: ${v.why}`, title = `Version ${number(v.run)}, ${date(v.date)}`;
   if (!v.models?.length) return el('div', 'version', null, el('div', 'item', null, el('b', '', title), el('span', 'quiet', `${about}${v.models ? '. It has no shape' : ''}`)));
   const b = row(title, about, () => see(v.run)); b.setAttribute('aria-pressed', v.run === (older(p)?.run || p.shape));
-  return el('div', 'version', null, b, ...byHand.back(p, v, tools));
+  return el('div', 'version', null, b, ...byHand.back(p, v, tools(p)));
 }
 function see(run) {
   if ($('#facts textarea')?.value || $('#facts [data-typed]')) return oops(Error('Keep or cancel what you are changing first.')); // side() would leave the old sheet standing
@@ -216,7 +216,7 @@ function about(h, s, p) {
   if (['ready', 'checked', 'printed'].includes(p.state) && !busy) a.append(job('other', 'Second opinion', JOBS.review));
   if (!a.children.length) a.remove();
   if (!busy) {
-    if (p.job?.text && !p.why.length) s.append(el('p', 'why', p.job.text)); s.append(...byHand.undo(p, tools)); if (!p.hand?.undo?.sizes.length) for (const w of p.why) s.append(el('p', 'why', w));
+    if (p.job?.text && !p.why.length) s.append(el('p', 'why', p.job.text)); s.append(...byHand.undo(p, tools(p))); if (!p.hand?.undo?.sizes.length) for (const w of p.why) s.append(el('p', 'why', w));
     if (p.result) s.append(el('p', 'said', p.result.text)); else if (p.older) s.append(el('p', 'quiet said', `An earlier version, ${date(p.older.date)}: ${p.older.text}`));
     if (p.state === 'empty' && p.log[0]) s.append(el('p', 'said', p.log[0].text));
     if (p.run && p.shape && p.shape !== p.run) s.append(el('p', 'quiet', `You still see version ${+p.shape.slice(4)}: version ${+p.run.slice(4)} stopped before it had a shape.`));
@@ -229,12 +229,12 @@ function about(h, s, p) {
     s.append(el('h2', '', 'Did you print it?'), q);
   }
   const f = el('div'); f.id = 'folds'; s.append(f);
-  f.append(fold('Asked for', '', el('p', '', p.ask)), ...byHand.change(p, tools));
+  f.append(fold('Asked for', '', el('p', '', p.ask)), ...byHand.change(p, tools(p)));
   if (p.sizes?.length || p.other?.length) {
     const t = el('table'); t.append(el('tr', '', null, el('th', '', 'mm'), el('th', '', 'Asked'), el('th', '', 'Measured')));
     for (const z of p.sizes) t.append(el('tr', '', null, el('td', '', z.more ? `${z.what} (${z.more})` : z.what), el('td', '', z.asked.toFixed(2)), el('td', '', z.got.toFixed(2))));
     f.append(fold('Sizes', p.state === 'blocked' ? 'see above' : `${p.sizes.length} measured`, t, ...p.other.map((o) => el('p', '', o))));
-  } else if (p.run) f.append(fold('Sizes', 'none written down', el('p', '', 'Nobody wrote down a size for this part, so none was compared with what you asked for.')));
+  } else if (p.run && p.state !== 'blocked') f.append(fold('Sizes', 'none written down', el('p', '', 'Nobody wrote down a size for this part, so none was compared with what you asked for.')));
   if (p.tests && p.run) f.append(fold('Tests', `${Object.values(p.tests).filter(Boolean).length} of 2 done`, pairs([['Strength', p.tests.strength || 'Never run on this version'], ['Moving parts', p.tests.motion || 'Never run on this version']]),
     ...(p.shows?.again || []).map((k) => el('p', 'quiet', k === 'motion' ? 'Run the moving parts test again to see it move here.' : 'Run the strength test again to see its weak spots here.'))));
   if (p.minutes) f.append(fold('Print', `${length(p.minutes)}, ${p.grams} g`, pairs([['File', p.file], ['Supports', p.support ? `${p.support} g` : 'none'], ['Walls', p.settings.wall_loops], ['Infill', p.settings.sparse_infill_density], ['Bambu warns', p.warnings.join(' ')]])));
@@ -294,7 +294,7 @@ function message(e) {
 }
 const seen = []; // what each line of the log was made of
 function paper() {
-  const log = $('#log'), body = $('#body'), low = body.scrollHeight - body.scrollTop - body.clientHeight < 80, list = rows(chat.events), all = list.map((e) => JSON.stringify(e)), talks = all.length || chat.busy;
+  const log = $('#log'), body = $('#body'), low = body.scrollHeight - body.scrollTop - body.clientHeight < 80, list = rows(chat.events), all = list.map((e) => JSON.stringify(e)), talks = all.length || chat.busy || chat.next;
   if (!talks) { log.replaceChildren(); seen.length = 0; paper.last = 0; } else {
     if (!log.children.length) log.append(el('div', 'bar', null, el('b', '', 'The talk'), forget()));
     while (log.children.length > seen.length + 1) log.lastChild.remove();
@@ -302,10 +302,9 @@ function paper() {
     all.forEach((t, i) => { if (seen[i] === t) return; const m = message(list[i]), was = log.children[i + 1]; if (was?.matches('.steps') && was.querySelector('details').open && m.matches('.steps')) m.querySelector('details').open = true; if (was) was.replaceWith(m); else log.append(m); seen[i] = t; });
     if (chat.live) log.append(message({ who: 'ai', text: chat.live }));
     if (chat.busy) log.append(message({ who: 'note', text: chat.events.some((e) => e.who === 'ask' && !e.answer) ? 'Waiting for your answer' : `${chat.doing}, ${length2(Date.now() / 1000 - chat.began)}` }));
-    if (chat.next && !chat.next.back) log.append(waiting(open, chat.next, back));
+    if (chat.next) log.append(waiting(open, chat.next, back, () => ask('/api/again', { name: open }).catch(oops), chat.busy));
     log.querySelector('.bar button').hidden = chat.busy;
   }
-  if (chat.next?.back && front()) back();
   keys();
   if (talks && (low || all.length > (paper.last ?? 0))) body.scrollTop = 1e7;
   paper.last = all.length;
@@ -336,7 +335,8 @@ const grow = () => { typing.style.height = '44px'; typing.style.height = `${Math
 typing.oninput = () => { grow(); keys(); };
 typing.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#say').requestSubmit(); } };
 const can = () => !!chat && 'next' in chat; // an older server takes no pictures and keeps no second message
-function keys() { // while Claude works there is Stop, and Send as soon as there is something to send after it
+function keys() { sessionStorage.setItem(`draft ${open}`, typing.value); // the page can be loaded again at any time
+  // while Claude works there is Stop, and Send as soon as there is something to send after it
   const more = !!typing.value.trim() || tray.any(); $('#stop').hidden = !chat?.busy; $('#send').hidden = !!chat?.busy && !(more && can()); $('#add').hidden = !can();
   $('#stop').classList.toggle('small', !$('#send').hidden);
 }
@@ -348,7 +348,7 @@ function put(name, text, pics) { // back into the box it came from, before what 
 const send = (text, pics = []) => { const name = open; if (phone.matches && !level) { level = 1; room(); }
   return ask(pics.length ? '/api/pictures' : '/api/send', { name, text, later: true, ...(pics.length && { pictures: pics.map((p) => p.data) }) }).catch((x) => { put(name, text, pics); oops(x); }); };
 let taking = false;
-async function back() { if (taking) return; taking = true; const name = open; try { const m = await ask('/api/back', { name }); put(name, m.text, m.pictures.map(tray.made)); } catch (e) { oops(e); } taking = false; }
+async function back() { if (taking) return; taking = true; const name = open; try { const m = await ask('/api/back', { name }); put(name, m.text, m.pictures.map(tray.made)); if (m.id) await ask('/api/back', { name, got: m.id }); } catch (e) { oops(e); } taking = false; }
 $('#say').onsubmit = async (e) => { e.preventDefault(); const name = open; await tray.settled(); const text = typing.value; if (name !== open || !text.trim() && !tray.any() || chat?.busy && !can()) return; typing.value = ''; const pics = tray.empty(); grow(); keys(); send(text, pics); };
 tray.start(typing, can, () => { keys(); room(); });
 $('#stop').onclick = () => ask('/api/stop', { name: open }).catch(oops);
@@ -362,7 +362,7 @@ async function load() {
   side(); await stage();
 }
 function go(name, back) {
-  drafts[open] = typing.value; open = name; look = ''; typing.value = drafts[open] || ''; grow(); tray.show(open);
+  drafts[open] = typing.value; open = name; look = ''; typing.value = drafts[open] ?? sessionStorage.getItem(`draft ${open}`) ?? ''; grow(); tray.show(open);
   typing.placeholder = name ? 'Ask, or say what to change' : 'Describe something to make';
   if (!back) history.pushState({ name }, '');
   side(); load(); listen();

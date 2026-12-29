@@ -98,7 +98,7 @@ def picture(folder, pose, limits):
     times = {}
     for e, s in stresses(folder / "ccx.dat"):
         if e not in skipped:
-            times[e] = min(times.get(e, 99), *(limit / stress for limit, stress in ((limits[0], along(s)), (limits[1], across(s, turned[2]))) if stress))
+            times[e] = min([times.get(e, 99), *(limit / stress for limit, stress in ((limits[0], along(s)), (limits[1], across(s, turned[2]))) if stress)])
     walls, weak = {}, {}
     for e, corners in elements.items():
         for n in corners if e in times else ():

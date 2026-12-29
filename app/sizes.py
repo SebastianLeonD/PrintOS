@@ -6,6 +6,7 @@ import json
 import math
 import re
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -126,6 +127,8 @@ def wanted(field, said):
     if not NUMBER.fullmatch(text):
         raise ValueError(f"{name}: type a plain number, such as {abs(old) or 2:g}")
     new = float(text)
+    if not old and new < 0:
+        raise ValueError(f"{name}: it is 0 now, and below zero can't be written here. Ask for it in the chat")
     if old and new * old <= 0:
         raise ValueError(f"{name}: this must stay {'above' if old > 0 else 'below'} zero. It is {old:g} now")
     if field["whole"] and not new.is_integer():
@@ -203,6 +206,8 @@ def change(project, seen, files, config, why, undo=True):
         if state(project) != seen:  # the copy took time, and an editor knows nothing of our lock
             shutil.rmtree(kept)
             raise ValueError(CHANGED)
+        mark = kept / "started.json"  # for mend(), should the app end before all is written
+        printos.save(mark, dict(files={n: hashlib.sha256(d).hexdigest() for n, d in files.items()}, config=config))
         try:
             put(project, old, files)
             if config != json.loads(choices):
@@ -212,7 +217,33 @@ def change(project, seen, files, config, why, undo=True):
         except BaseException:
             put(project, files, old)
             place(project / "project.json", choices)
+            mark.unlink()
             raise
+        mark.unlink()
+
+
+def mend(name):
+    """After a crash halfway through a change: put the design back as it was, unless someone worked on it since."""
+    project = parts.folder_of(name)
+    try:
+        for mark in sorted(project.glob("replaced/* inputs/started.json")):
+            with printos.alone(project):
+                half, copy = printos.read(mark), mark.parent
+                if (copy / "why.json").exists():  # all was written
+                    mark.unlink()
+                    continue
+                old = {str(f.relative_to(copy / "inputs")): f.read_bytes() for f in (copy / "inputs").rglob("*") if f.is_file()}
+                now = {n: (project / "inputs" / n).read_bytes() for n in inside(project)}
+                sha = lambda of, n: hashlib.sha256(of[n]).hexdigest() if n in of else None
+                ours = printos.read(project / "project.json") in (half["config"], printos.read(copy / "project.json")) and all(
+                    sha(now, n) in (sha(old, n), half["files"].get(n)) for n in {*old, *now, *half["files"]})
+                if ours:
+                    put(project, now, old)
+                    place(project / "project.json", (copy / "project.json").read_bytes())
+                mark.unlink()
+            parts.write(name, "note", "A change by hand was cut off halfway. " + ("The design was put back as it was" if ours else f"It was changed again since, so look at it. What it was is in replaced/{copy.name}"))
+    except Exception as exc:  # one odd part must not keep the app from opening
+        print(f"{name}: {exc}", file=sys.stderr)
 
 
 def put(project, old, files):

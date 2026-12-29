@@ -71,9 +71,10 @@ export function sent(name, e) {
     const b = button('', null, () => { const d = $('#large'), big = d.querySelector('img'); big.src = img.src; big.alt = about; d.onclick = () => d.close(); d.showModal(); }); b.append(img); return b;
   }));
 }
-export function waiting(name, next, back) {
+export function waiting(name, next, back, again, busy) {
   const m = el('div', 'msg me next', next.text); if (next.pictures.length) m.append(sent(name, next));
-  m.append(el('p', 'quiet', 'Goes when Claude is done.'), button('', 'Take it back', back)); return m;
+  if (next.back) m.append(el('p', 'quiet', 'This was not sent.'), ...(busy ? [] : [button('', 'Send it', again), ' '])); else m.append(el('p', 'quiet', 'Goes when Claude is done.'));
+  m.append(button('', next.back ? 'Put it in the box' : 'Take it back', back)); return m;
 }
 
 // ---- what Claude did in a row is one line, which opens

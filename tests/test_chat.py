@@ -164,13 +164,19 @@ class Waiting(Talk):
         self.assertEqual(self.send("more", *[JPG] * 3, later=True)[0], 400)  # seven in one message
         self.assertEqual(len(self.files(parts.DATA / "pictures")), 4)
         self.answer()
+        self.talk("one", lambda c: not c["busy"] and not c["next"])
 
     def test_it_can_be_taken_back_once(self):
         self.send(ASKS)
         self.question()
         self.send("oh wait", JPG, later=True)
-        self.assertEqual(self.ask("POST", "/api/back", dict(name="one")), (200, dict(text="oh wait", pictures=[b64(JPG)])))
-        self.assertEqual(self.ask("POST", "/api/back", dict(name="one")), (200, dict(text="", pictures=[])))
+        for _ in range(2):  # the first answer may have been lost on the way
+            code, got = self.ask("POST", "/api/back", dict(name="one"))
+            self.assertEqual((code, got["text"], got["pictures"]), (200, "oh wait", [b64(JPG)]))
+        self.ask("POST", "/api/back", dict(name="one", got="another"))
+        self.assertTrue(self.talk("one", lambda c: True)["next"]["back"])
+        self.assertEqual(self.ask("POST", "/api/back", dict(name="one", got=got["id"])), (200, {}))
+        self.assertEqual(self.ask("POST", "/api/back", dict(name="one")), (200, dict(text="", pictures=[], id=None)))
         self.assertEqual(self.files(parts.DATA / "pictures"), [])
         self.answer()
         self.assertEqual([e["who"] for e in self.talk("one")["events"]], ["me", "ask", "ai"])
@@ -182,6 +188,7 @@ class Waiting(Talk):
         self.ask("POST", "/api/stop", dict(name="one"))
         c = self.talk("one")
         time.sleep(0.1)
+        c["next"].pop("id")
         self.assertEqual((c["next"], [e["who"] for e in self.talk("one")["events"]]), (dict(text="next", pictures=[], back=True), ["me", "ai", "note"]))
         self.assertEqual(self.ask("POST", "/api/back", dict(name="one"))[1]["text"], "next")
         self.part("two")
@@ -203,10 +210,43 @@ class Waiting(Talk):
         self.send("next", later=True)
         again = App().chat("one")
         again.go_on()
-        self.assertEqual((again.next, again.busy), (dict(text="next", pictures=[], back=True), False))
-        self.ask("POST", "/api/back", dict(name="one"))
+        self.assertEqual((again.next["text"], again.next["back"], again.busy), ("next", True, False))
+        self.ask("POST", "/api/back", dict(name="one", got=again.next["id"]))
         self.answer()
         self.talk("one")
+
+    def test_what_was_held_back_goes_when_the_owner_says_so(self):
+        self.send(ASKS)
+        self.question()
+        self.send("next", later=True)
+        self.ask("POST", "/api/stop", dict(name="one"))
+        self.assertTrue(self.talk("one")["next"]["back"])
+        self.assertEqual(self.ask("POST", "/api/again", dict(name="one"))[0], 200)
+        c = self.talk("one", lambda c: not c["busy"] and not c["next"])
+        self.assertEqual([e["text"] for e in c["events"] if e["who"] == "me"], [ASKS, "next"])
+
+    def test_an_odd_log_does_not_lock_the_chat(self):
+        (self.one / "log.json").write_text("{}")
+        self.send("look", JPG)
+        c = self.talk("one")
+        self.assertEqual((c["busy"], [e["who"] for e in c["events"]]), (False, ["me", "error", "ai"]))
+        with mock.patch.object(chat.Chat, "turn", side_effect=TypeError("odd")):
+            self.send("again")
+            self.assertEqual(self.talk("one")["events"][-1], dict(who="error", text="odd"))
+
+    def test_a_part_in_the_making_is_not_changed_by_hand(self):
+        held = chat.threading.Event()
+        self.addCleanup(held.set)
+        with mock.patch.object(chat.Chat, "turn", lambda *_: held.wait(5) and None):
+            self.send("make hook", name="")
+            self.part("hook")
+            doing = {p["name"]: p["chat"] for p in self.ask("GET", "/api/parts")[1]["parts"]}
+            self.assertEqual(doing, {"hook": "works", "one": None})
+            code, said = self.ask("POST", "/api/change", dict(name="hook", do="sizes", seen="x", sizes={}))
+            self.assertEqual((code, "still making" in said["error"]), (400, True))
+            self.assertNotIn("still making", self.ask("POST", "/api/change", dict(name="one", do="sizes", seen="x", sizes={}))[1]["error"])
+            held.set()
+            self.until(lambda: not self.app.chat("").busy)
 
     def test_it_follows_an_idea_to_its_part(self):
         held = chat.threading.Event()

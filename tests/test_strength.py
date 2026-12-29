@@ -122,6 +122,10 @@ class Picture(unittest.TestCase):
                 n = got["points"].index(tip)  # node 4 moves 0.4 mm along the model's Z, so along -Y once it lies on its side
                 self.assertEqual(got["bends"][n], [0, 0, .4] if pose == (0, 0, 0) else [0, -.4, 0])
 
+    def test_plastic_without_any_stress_is_the_strongest(self):
+        got = self.drawn((0, 0, 0), dat=DAT.replace("4.0E+00", "0.0E+00"))
+        self.assertEqual(max(filter(None, got["times"])), 99)
+
     def test_only_the_outside_and_the_right_way_round(self):
         more = DECK.replace("*ELEMENT", "9, 8, 8, 8\n*ELEMENT").replace("*NSET", "3, 2, 3, 4, 9, 9, 9, 9, 9, 9, 9\n*NSET")
         dat = DAT.replace("\n total", "".join(f"         3   {i}  0.0E+00  0.0E+00  7.0E+00  0.0E+00  0.0E+00  0.0E+00\n" for i in range(1, 5)) + "\n total")

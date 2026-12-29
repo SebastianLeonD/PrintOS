@@ -145,9 +145,10 @@ def test(folder, script, model, limit, models):
         if ran.returncode or not out.is_file():
             raise ValueError("The movement could not be checked, so nothing is known about it:\n" + said.strip()[-900:])
         result = json.loads(out.read_text())
-    if drawn := result.pop("drawn", None):  # megabytes, only for whoever wants to see it move
-        moving.write_text(json.dumps(dict(limit=limit, drawn=drawn, movements=result["movements"])))
+    drawn = result.pop("drawn", None)  # megabytes, only for whoever wants to see it move
     kept.write_text(json.dumps(result))
+    if drawn:
+        moving.write_text(json.dumps(dict(limit=limit, drawn=drawn, movements=result["movements"])))
     if wrong := compared(result["match"], model, ", ".join(models)):
         return wrong, False
     lines, trouble = judge(result, limit)
@@ -464,7 +465,11 @@ def measure_model(file, name, limit, printed):
                                        for (_, was), (_, a), m in zip(built, first, motions)]))
         idle = [label for i, label in enumerate(labels) if i not in moving]
         still = idle if still is None else [label for label in still if label in idle]
-    drawn = [dict(name=name, mesh=outside(part)) for name, (_, part) in zip(numbered(["/".join(path[1:]) or path[0] for path, _ in built]), built)]
+    try:
+        drawn = [dict(name=name, mesh=outside(part)) for name, (_, part) in zip(numbered(["/".join(path[1:]) or path[0] for path, _ in built]), built)]
+    except Exception as exc:  # the verdict stands without the picture
+        print(f"warning: the app cannot show this movement: {exc}")
+        drawn = None
     return dict(match=match, movements=movements, still=still, drawn=drawn)
 
 

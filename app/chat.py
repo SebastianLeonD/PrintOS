@@ -177,7 +177,7 @@ class Chat:
         for event in self.events:
             if event["who"] == "ask" and not event.get("answer"):
                 event["answer"] = "gone"
-        self.lock = threading.RLock()
+        self.lock, self.known = threading.RLock(), set()
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -203,12 +203,13 @@ class Chat:
             names = pictures.take(list(sent)) if sent else []
             if not self.busy:
                 return self.start(text, names)
-            self.next = dict(text="\n\n".join(t for t in (before["text"], text) if t), pictures=before["pictures"] + names)
+            self.next = dict(text="\n\n".join(t for t in (before["text"], text) if t), pictures=before["pictures"] + names, id=uuid.uuid4().hex)
             self.save()
         self.changed()
 
     def start(self, text, names):
         self.busy, self.live, self.doing, self.began, self.free, self.stopped = True, "", "Thinking", time.time(), False, False
+        self.known = set(parts.names())
         self.add("me", text, **(dict(pictures=names) if names else {}))
         threading.Thread(target=self.work, args=(text, names), daemon=True).start()
 
@@ -218,17 +219,32 @@ class Chat:
                 message, self.next = self.next, None
                 self.start(message["text"], message["pictures"])
 
-    def take_back(self):
-        """Give the waiting message to the page that asks for it, pictures and all. Only one page gets it."""
+    def take_back(self, got=None):
+        """Give the waiting message to the page that asks for it. It stays here, unsent, until that page says it `got` it: an answer can be lost on the way."""
         with self.lock:
-            message = self.next or dict(text="", pictures=[])
-            found = [base64.b64encode(pictures.read(n)).decode() for n in message["pictures"] if (parts.DATA / "pictures" / n).is_file()]
-            self.next = None
-            pictures.forget(message["pictures"])
-            if message["text"] or found:
-                self.save()
+            message = self.next or dict(text="", pictures=[], id=None)
+            if got:
+                if got == message.get("id"):
+                    self.next = None
+                    pictures.forget(message["pictures"])
+                    self.save()
+                found = []
+            else:
+                found = [base64.b64encode(pictures.read(n)).decode() for n in message["pictures"] if (parts.DATA / "pictures" / n).is_file()]
+                if self.next:
+                    self.next["back"] = True
+                    self.save()
         self.changed()
-        return dict(text=message["text"], pictures=found)
+        return {} if got else dict(text=message["text"], pictures=found, id=message.get("id"))
+
+    def again(self):
+        """Send what was held back after Stop, an error or a new start."""
+        with self.lock:
+            if self.next:
+                self.next.pop("back", None)
+                self.save()
+        self.go_on()
+        self.changed()
 
     def pictures(self):
         return [n for e in self.events + [self.next or {}] for n in e.get("pictures", [])]
@@ -237,8 +253,8 @@ class Chat:
         before, error = set(parts.names()), None
         try:
             error = self.turn(text, names)
-        except (OSError, ValueError) as exc:
-            error = str(exc)
+        except Exception as exc:  # whatever it is, the chat must not stay busy for ever
+            error = str(exc) or type(exc).__name__
         with self.lock:
             for event in self.events:
                 if event["who"] == "ask" and not event.get("answer"):
@@ -279,7 +295,7 @@ class Chat:
         if self.name:
             try:
                 text += "\n\n(Kept with the part, in this order: " + ", ".join(map(str, pictures.keep(self.name, names, text))) + ")"
-            except (OSError, ValueError, KeyError) as exc:
+            except Exception as exc:  # such as a log that can't be read
                 self.add("error", f"Claude sees the pictures, but they could not be kept with the part: {exc}")
         return blocks + ([dict(type="text", text=text.strip())] if text.strip() else [])
 
