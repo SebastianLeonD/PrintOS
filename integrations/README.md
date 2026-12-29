@@ -40,7 +40,7 @@ To keep designs on your computer: turn off Settings > About > Share usage data (
     cad telemetry off
     cad update auto off
 
-It downloads about 500 MB the first time it is used. It sends usage statistics unless turned off, as above. `skills/cad` and `skills/fea` are unchanged copies from its version 0.11.30 (commit 5ee29e3), under the MIT license in each folder. Update the program and both folders together.
+It downloads about 500 MB the first time it is used. It sends usage statistics unless turned off, as above. `skills/cad` and `skills/fea` are copies from its version 0.11.30 (commit 5ee29e3), under the MIT license in each folder. Only two lines were added: which `cad` to run here, and that downloads need the owner's yes. Put them back after an update. Update the program and both folders together.
 
 PrintOS adds what it leaves out: printed layers are weaker than the plastic. `core/strength.py` reads the same solution and works out the pull and shear between layers for each print pose.
 
