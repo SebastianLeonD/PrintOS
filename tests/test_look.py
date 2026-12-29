@@ -12,14 +12,14 @@ from test_tries import block
 PAGE = Path(__file__).resolve().parents[1] / "app/page"
 # Taps the middle of each triangle in turn, through the real tool, and says what its panel shows. Two taps make a distance, so each one is also tapped alone.
 CODE = """Promise.all(process.argv.slice(1, 3).map((m) => import(m))).then(async ([{ side, laid }, { Look }]) => {
-  const bodies = JSON.parse(process.argv[3]).map((b) => ({ points: new Float32Array(b.points), at: b.at })), told = [];
+  const bodies = JSON.parse((await import('node:fs')).readFileSync(0, 'utf8')).map((b) => ({ points: new Float32Array(b.points), at: b.at })), told = [];
   globalThis.document = { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }), toBlob: (f) => f('picture') }) };
   const el = (tag, cls, text, ...more) => ({ tag, cls, text, more }), button = (cls, text, act) => ({ cls, text, act }); let hit = null, order = [];
   const view = { near: () => hit, draw: () => me.framed({ width: 100, clientWidth: 100, height: 100 }, [1, 1]), inset: { bottom: 0, more: 0 } };
   const start = Look({ view, el, button, side, laid, redraw: () => {}, leave: async () => { order.push('left'); }, tell: (...a) => { order.push('told'); told.push(a); } });
   let me; const middle = (b, n) => [0, 1, 2].map((a) => (bodies[b].points[n * 9 + a] + bodies[b].points[n * 9 + 3 + a] + bodies[b].points[n * 9 + 6 + a]) / 3), out = [];
   const tap = ([b, n]) => { hit = { body: { id: `point part ${b}` }, n, point: middle(b, n) }; me.tap(0, 0); }, title = () => me.build()[0].more[0].text;
-  for (const pair of JSON.parse(process.argv[4])) { me = start({ name: 'one', run: 'run-0003', models: bodies.map((_, i) => `m${i}.stl`) }, 'point'); me.scene({ bodies, mid: [128, 128] }); tap(pair[0]); const first = title(); tap(pair[1]); out.push([first, title()]); }
+  for (const pair of JSON.parse(process.argv[3])) { me = start({ name: 'one', run: 'run-0003', models: bodies.map((_, i) => `m${i}.stl`) }, 'point'); me.scene({ bodies, mid: [128, 128] }); tap(pair[0]); const first = title(); tap(pair[1]); out.push([first, title()]); }
   await me.build()[2].more[0].act(); console.log(JSON.stringify([out, told, order])); });"""
 
 
@@ -39,7 +39,7 @@ class Pointing(unittest.TestCase):
         """pairs of places, each (model, triangle): what the first is, and what is said of the two."""
         modules = ["data:text/javascript;base64," + base64.b64encode((PAGE / f).read_bytes()).decode() for f in ("try.js", "look.js")]
         given = json.dumps([dict(points=[v for p in b for v in p], at=o) for b, o in zip(bodies, at)])
-        ran = subprocess.run(["node", "-e", CODE, *modules, given, json.dumps(pairs)], capture_output=True, text=True, timeout=30)
+        ran = subprocess.run(["node", "-e", CODE, *modules, json.dumps(pairs)], input=given, capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.returncode, 0, ran.stderr[-600:])
         return json.loads(ran.stdout)
 
