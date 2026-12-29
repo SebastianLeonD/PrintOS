@@ -173,7 +173,7 @@ function home(h, s) {
 }
 function about(h, s, p) {
   const busy = p.job?.busy, a = el('div', 'acts');
-  h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`), a);
+  h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
   if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
   if (p.state === 'checked' && !busy) a.append(button('main', 'Get it ready to print', () => send('Get this ready to print: hand it over to the folder I print from, numbered after what is there.')));
   if (['blocked', 'checked'].includes(p.state)) { const b = button(p.state === 'blocked' ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
