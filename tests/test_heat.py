@@ -102,6 +102,16 @@ class Formulas(unittest.TestCase):
                 self.assertLess(worst, high)
                 self.assertGreater(best, low)
 
+    def test_edges_and_sides_of_an_oblong_plate(self):
+        # Best: the spot covers a plate of the same area, so both sides carry it evenly: watts = 2 x film x area x rise.
+        area = math.pi * .01 ** 2
+        rise = heat.hottest_at_spot((math.pi * 5, 20), 10, 2, .1, 25, True, .2, True) - 25
+        self.assertAlmostEqual(2 * heat.film(rise, 25, 1.42, 1, .97, 20) * area * rise, .1, places=5)
+        # Worst: the spot reaches the nearest edge of 100 x 20, so one side carries it, after 2 mm of plastic.
+        rise = heat.hottest_at_spot((100, 20), 10, 2, .1, 25, False, .2, False) - 25 - .1 / area * .002 / .2
+        film = min(heat.film(rise, 25, .59, 1, .9, 100), heat.film(rise, 25, 1.42, .5, .9, 100))
+        self.assertAlmostEqual(.95 * film * area * rise, .1, places=5)
+
     def test_extreme_input_still_settles(self):
         for watts in (.001, 1000):
             for kind in (True, False):
