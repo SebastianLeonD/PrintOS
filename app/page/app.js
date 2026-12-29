@@ -6,19 +6,20 @@ const button = (cls, text, act) => { const b = el('button', cls, text); b.type =
 
 // The key comes in the address, once. It is kept for this tab only, and taken out of the address so it is not copied along.
 const given = /^#([\w-]{40,})$/.exec(location.hash);
-if (given) { sessionStorage.key = given[1]; history.replaceState(null, '', '/'); }
+if (given) { sessionStorage.setItem('printos', given[1]); history.replaceState(null, '', '/'); }
 async function ask(path, body, signal) {
   let r;
-  try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.key || '' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); }
-  catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(Error('PrintOS is not running any more. Open it again.'), { gone: true }); }
+  try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.getItem('printos') || '' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); }
+  catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(Error('PrintOS does not answer. Is it open on the Mac? Trying again.'), { lost: true }); }
+  if ($('#oops')?.dataset.lost) $('#oops').remove();
   if (r.ok) return path.startsWith('/api/model') ? r.arrayBuffer() : r.json();
   throw Object.assign(Error((await r.json().catch(() => ({}))).error || 'That did not work.'), { gone: r.status === 403 });
 }
 function oops(e) {
   if (e.name === 'AbortError') return;
   $('#oops')?.remove();
-  const p = el('p', '', e.message); p.id = 'oops'; p.role = 'alert'; document.body.append(p);
-  if (!e.gone) setTimeout(() => p.remove(), 7000);
+  const p = el('p', '', e.message); p.id = 'oops'; p.role = 'alert'; if (e.lost) p.dataset.lost = 1; document.body.append(p);
+  if (!e.gone && !e.lost) setTimeout(() => p.remove(), 7000);
 }
 const act = (path, body) => ask(path, body).then(load).catch(oops);
 
@@ -286,7 +287,7 @@ async function listen() { // one question to the server stays open until there i
       if (ended) await load();
       if (ended && c.moved && !open) return go(c.moved);
       await new Promise((r) => setTimeout(r, 120));
-    } catch (e) { if (mine.signal.aborted) return; oops(e); if (e.gone) return; await new Promise((r) => setTimeout(r, 2000)); }
+    } catch (e) { if (mine.signal.aborted) return; if (e.lost) { oops(e); at = 0; busy = true; } else oops(e); if (e.gone) return; await new Promise((r) => setTimeout(r, 2000)); }
   }
 }
 const typing = $('#say textarea');

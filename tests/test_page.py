@@ -12,6 +12,7 @@ from app import __main__ as server
 from core import __main__ as printos
 import test_app
 
+SWIFT = shutil.which("swiftc")
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
@@ -54,6 +55,23 @@ class Opened(test_app.Served):
         page = self.dom("x" * 43)
         self.assertIn("Open PrintOS again", page)
         self.assertNotIn("One", page)
+
+
+@unittest.skipUnless(SWIFT, "needs Apple's command line tools")
+class InSafari(test_app.Served):
+    """iPhones and the Mac window use Safari's engine, which is stricter than Chrome in places."""
+
+    def text(self, key):
+        with tempfile.TemporaryDirectory() as d:
+            look = Path(d) / "look"
+            subprocess.run([SWIFT, "-o", look, Path(__file__).with_name("webkit.swift")], check=True, capture_output=True, timeout=60)
+            return subprocess.run([look, f"http://127.0.0.1:{self.server.server_port}/#{key}"], capture_output=True, text=True, timeout=30).stdout
+
+    def test_it_reaches_the_server(self):
+        said = self.text(self.app.key)
+        self.assertIn("1 part needs you", said)
+        self.assertIn("One", said)
+        self.assertNotIn("does not answer", said)
 
 
 if __name__ == "__main__":

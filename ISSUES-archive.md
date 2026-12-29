@@ -1,5 +1,9 @@
 # Older issues
 
+## 2026-12-28 — A saved strength test broke after every design change
+- **Root cause:** text-to-cad's face names change with the shape.
+- **Fix:** studies name faces by where their centre is, `"at X,Y,Z"`, and the command prints which face it found.
+
 ## 2026-12-28 — Parts that start in mid-air passed
 - **Symptom:** a hanging pin, cone and ball were sliced without support and passed.
 - **Root cause:** only long unsupported lines counted. The first ring is short, and later layers rest on it.

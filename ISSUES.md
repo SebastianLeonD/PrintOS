@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — On the phone and in the Mac window: "PrintOS is not running any more"
+- **Symptom:** the page opened, every request failed, though the server ran. In Chrome all was well.
+- **Root cause:** the key was kept as `sessionStorage.key`. That is a built-in function, and Safari gives the function back.
+- **Fix:** `getItem`/`setItem`. The page is now also tested in Safari's engine (`tests/webkit.swift`). A lost connection is tried again, as after the phone slept.
+
 ## 2026-12-29 — "Let it design" let scripts through that start programs
 - **Symptom:** `import subXprocess` with the X edited away, `getattr(os, 'sys'+'tem')`, full-width letters, a script named `-cx.py`: all passed without a question. Never used by anyone; found by a blind tester before the app was handed over.
 - **Root cause:** a list of forbidden words, held against the new text only.
@@ -66,7 +71,3 @@
 - **Symptom:** an old STEP file, a failed solve or half a solution still produced a strength, and 2.96 was shown as 3.0.
 - **Root cause:** only the existence of the solver's files was checked.
 - **Fix:** the STEP must come from the design script, the solution must be complete, and numbers round down.
-
-## 2026-12-28 — A saved strength test broke after every design change
-- **Root cause:** text-to-cad's face names change with the shape.
-- **Fix:** studies name faces by where their centre is, `"at X,Y,Z"`, and the command prints which face it found.
