@@ -607,7 +607,7 @@ def main(argv=None):
             if stale:
                 raise ValueError("\n".join(stale))
             choose_cad()
-            said, clear = motion.test(folder, args.script, args.model, args.gap)
+            said, clear = motion.test(folder, args.script, args.model, args.gap, config["models"])
             log(project, kind="motion", run=folder.name, text=said)
             if not clear:
                 raise ValueError(said)

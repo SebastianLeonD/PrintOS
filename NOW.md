@@ -9,7 +9,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 ## Easy to get wrong
 - Projects are private and live outside this folder.
 - `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `UV_OFFLINE=1 cad server start`, so that it cannot download. With Studio installed, PrintOS uses Studio's `cad` on its own offline server (port 3346).
-- `motion` does not yet compare the mechanism with the STL that is printed: a hole drawn differently in the two passes. A half-finished fix is on the local branch `worktree-agent-a541361cb5cba82a3`.
+- `motion` refuses a mechanism whose parts are not shaped as in the STL. Its real tests need text-to-cad and a minute: `PRINTOS_CAD=1`. Two joints at once and faster curves are unfinished on the local branch `worktree-agent-a541361cb5cba82a3`.
 - `clip` was right about three printed clips, but no force was measured. Do not narrow its ranges on that.
 - `search` takes whole questions. When it misses, put the everyday word in the note, not in the code.
 - Graphify is optional and stays: it links notes, and grows useful as notes, parts and tools are added.

@@ -2,6 +2,7 @@
 import math
 import re
 import struct
+from collections import Counter
 
 
 def read(path):
@@ -34,6 +35,51 @@ def turn(points, degrees):
 
 def size(points):
     return [round(max(p[i] for p in points) - min(p[i] for p in points), 2) for i in range(3)]
+
+
+def corner_keys(points):
+    return [tuple(round(v, 4) + 0.0 for v in p) for p in points]  # the 0.0 turns -0.0 into 0.0
+
+
+def closed(points):
+    """Whether the triangles leave no opening: every edge is walked as often one way as the other."""
+    keys, walked = corner_keys(points), Counter()
+    for i in range(0, len(keys), 3):
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            a, b = keys[i + a], keys[i + b]
+            walked[min(a, b), max(a, b)] += (a < b) - (b < a)
+    return not any(walked.values())
+
+
+def volume(points):
+    """Below zero for the wall of a hollow."""
+    return sum(a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+               for a, b, c in zip(points[::3], points[1::3], points[2::3])) / 6
+
+
+def bodies(points):
+    """The separate things an STL prints, each as its triangles. A closed hollow stays with the body around it."""
+    parent, keys = {}, corner_keys(points)
+
+    def top(key):
+        while parent.setdefault(key, key) != key:
+            parent[key] = key = parent[parent[key]]
+        return key
+    for i in range(0, len(keys), 3):
+        for key in keys[i + 1:i + 3]:
+            parent[top(key)] = top(keys[i])
+    groups = {}
+    for i in range(0, len(keys), 3):
+        groups.setdefault(top(keys[i]), []).extend(points[i:i + 3])
+
+    def box(group):
+        return [(min(v), max(v)) for v in zip(*group)]
+    solid = [(math.prod(b - a for a, b in box(g)), box(g), g) for g in groups.values() if volume(g) > 0]
+    for hollow in [g for g in groups.values() if volume(g) <= 0]:
+        around = [s for s in solid if all(a <= c and d <= b for (a, b), (c, d) in zip(s[1], box(hollow)))]
+        if around:
+            min(around, key=lambda s: s[0])[2].extend(hollow)
+    return [g for _, _, g in solid]
 
 
 def across(points, axis, at):

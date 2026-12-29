@@ -3,7 +3,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## Folder map
 - `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
-- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
+- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models and splits them into bodies. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
 - `graphify-out/`: optional map of how notes, skills and code connect, redrawn by Graphify on every commit, never published.
 - `profiles/`: printer, process, filament, plate and colour, by Bambu Studio preset name.
 - `knowledge/`: short notes with sources. `integrations/`: the MCP server and other projects.
@@ -27,8 +27,11 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.
 - **Strength across layers is taken as 16 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
 
+- **A drawn part is recognised by its corners.** However coarse an STL is, its corners lie exactly on the drawn surface, so three of them give the pose and the rest prove the shape. Volume or size would miss a hole 0.1 mm wider.
+
 ## Known limits
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
+- `motion` accepts a part only if a body in the STL has its shape: every corner of the mesh within 0.005 mm of the drawn surface, every drawn corner in the mesh, each triangle on one drawn face, flats at most 0.2 mm off a curve. So a flat under 0.2 mm on a round printed part passes, with a remark. A same shape whose edges are split differently, a bare ring that was moved, and bodies that touch in the STL are refused. It does not count parts, nor notice that bodies overlap in the STL.
 - An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.
 - A detail that reaches less than about 1 mm out of the part, such as thin raised letters, can be left out of the print unnoticed. So can a gap or hole that closes up.
 - Lengths are measured in steps of 0.4 mm, so a line within that of a limit can fall either way.
