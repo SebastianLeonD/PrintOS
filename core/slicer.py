@@ -33,6 +33,9 @@ def configure(profile, settings):
     """Return the three preset files to load, and every value the sliced file must then contain."""
     machine, process, filament = (preset(k, profile[n]) for k, n in
                                   (("machine", "printer"), ("process", "process"), ("filament", "filament")))
+    fits = filament.get("compatible_printers")
+    if fits and profile["printer"] not in fits:
+        raise ValueError(f"{profile['filament']} is made for {', '.join(fits[:3])}, not for {profile['printer']}. Pick the preset that ends in this printer's name")
     machine["printer_settings_id"] = profile["printer"]
     process |= {"print_settings_id": profile["process"], "curr_bed_type": profile["plate"]}
     filament |= {"filament_settings_id": [profile["filament"]], "filament_colour": [profile["colour"]]}

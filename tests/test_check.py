@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile
 
-from core.check import check, left_out, same, spot, surface, toolpath
+from core.check import check, left_out, on_plate, same, spot, surface, toolpath
 from fake_studio import BAR, GOOD, STAY, shapes, write
 
 BASE = "; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X10 Y0 E1\n"
@@ -76,7 +76,7 @@ class Toolpath(unittest.TestCase):
         self.assertEqual(above(ring, base="; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\n" + ring)["floating"][0], 0)
         # The same curve is held by straight plastic drawn along it, so its points lie where they should.
         under = "G1 X45 Y60\n" + "".join(f"G1 X{50 - 5 * math.cos(a / 20)} Y{60 + 5 * math.sin(a / 20)} E1\n" for a in range(1, 32))
-        self.assertEqual(above(ring, base="; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\n" + under), dict.fromkeys(("loose", "bridge", "floating"), (0, 0, 0, 0, "")))
+        self.assertEqual(above(ring, base="; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\n" + under), dict.fromkeys(("loose", "bridge", "floating", "steep"), (0, 0, 0, 0, "")))
 
     def test_a_line_that_touches_nothing_is_floating(self):
         worst = above("G1 X30 Y30\nG1 X32 Y30 E1\n")
@@ -91,6 +91,42 @@ class Toolpath(unittest.TestCase):
                 worst = above(f"G1 X10 Y{y + gap}\nG1 X60 Y{y + gap} E1\n",
                               base=f"; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\nG1 X10 Y{y}\nG1 X60 Y{y} E1\n")
                 self.assertEqual(worst["floating"][0] == 0, held, (y, gap))
+
+    def leaning(self, step, height=0.2, layers=10, kind="Outer wall", under=""):
+        """A wall 10 mm long that moves over by step on every layer. Its lean in degrees is atan(step / height)."""
+        code = ""
+        for n in range(layers):
+            code += f"; Z_HEIGHT: {height * (n + 1):.2f}\n; FEATURE: {kind}\nG1 X0 Y{n * step:.3f}\nG1 X10 Y{n * step:.3f} E1\n"
+            if under:
+                code += f"; FEATURE: {under}\nG1 X0 Y{(n + 1) * step:.3f}\nG1 X10 Y{(n + 1) * step:.3f} E1\n"
+        return toolpath(code.splitlines())[1]["steep"]
+
+    def test_a_wall_that_leans_out_too_far_is_added_up(self):
+        for step, height, wanted in ((0.3, 0.2, 0), (0.54, 0.2, 0),   # 56 and 69.7 degrees
+                                     (0.65, 0.2, 9 * 0.65), (1.1, 0.2, 9 * 1.1),   # 72.9 and 79.7
+                                     (0.4, 0.1, 9 * 0.4), (0.8, 0.3, 0)):  # 76 and 69.4: the height of a layer counts
+            with self.subTest(step=step, height=height):
+                self.assertAlmostEqual(self.leaning(step, height)[0], wanted, delta=0.01)
+        length, x, y, z, kind = self.leaning(0.8)
+        self.assertEqual((y, z, kind), (7, 2.0, "Outer wall"))
+
+    def test_leaning_starts_again_on_firm_ground(self):
+        # 5 layers out, one straight up, 5 out: never more than 4 or 5 steps in a row.
+        code, y = "", 0
+        for n in range(11):
+            code += f"; Z_HEIGHT: {0.2 * (n + 1):.1f}\n; FEATURE: Outer wall\nG1 X0 Y{y:.1f}\nG1 X10 Y{y:.1f} E1\n"
+            y += 0 if n == 4 else 0.8
+        self.assertAlmostEqual(toolpath(code.splitlines())[1]["steep"][0], 4, delta=0.01)
+
+    def test_only_walls_lean_and_supports_hold_them(self):
+        self.assertEqual(self.leaning(0.8, kind="Sparse infill")[0], 0)
+        self.assertEqual(self.leaning(0.8, under="Support interface")[0], 0)
+
+    def test_support_a_few_layers_down_still_holds(self):
+        # Supports stop up to 0.65 mm under the part. A line 0.6 mm above plastic is held, one 0.7 mm above is not.
+        for gap, held in ((0.6, True), (0.7, False)):
+            code = BASE + f"; Z_HEIGHT: {0.2 + gap:.1f}\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X10 Y0 E1\n"
+            self.assertEqual(toolpath(code.splitlines())[1]["floating"][0] == 0, held, gap)
 
     def test_travel_and_retraction_are_not_plastic(self):
         plastic, worst, _ = toolpath((BASE + "; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X50 Y0 E-1\nG1 X90 Y0\n"
@@ -167,6 +203,27 @@ class File(unittest.TestCase):
         printed = "".join(f"; Z_HEIGHT: {h}\n; FEATURE: {{0}}\nG1 X0 Y0\nG1 X40 Y0 E2\nG1 X60 Y20\nG1 X60 Y60 E2\n" for h in (0.2, 0.4))
         fin(*BAR, gcode="M83\n" + printed.format("Outer wall"), move=turned)
 
+    def test_a_surface_inside_another_body_is_not_missing(self):
+        # A 10 mm block with only a line along its bottom printed, and a small one in it, on it, or beside it.
+        big = (0, 40, -5, 5, 0, 10)
+        for name, small, faces in (("sunk", (10, 14, -2, 2, 5, 9), 0), ("resting on top", (10, 14, -2, 2, 10, 14), 80), ("beside", (50, 54, -2, 2, 0, 4), 96)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d, ZipFile(Path(d) / "a.zip", "w") as z:
+                shapes(z, [("big", big, STAY), ("small", small, STAY)])
+                lost = left_out(z, set())
+                self.assertAlmostEqual(lost.get("small", [0])[0], faces, places=6)
+                # The big one keeps all its own skin, but for the 16 mm2 that the small one stands on.
+                self.assertAlmostEqual(lost["big"][0], 1800 - (16 if name == "resting on top" else 0), delta=5)
+
+    def test_a_long_steep_wall_blocks_and_is_reported(self):
+        code = "M83\n"
+        for n in range(10):
+            code += f"; Z_HEIGHT: {0.2 * (n + 1):.1f}\n; FEATURE: Overhang wall\nG1 X0 Y{n * 0.8:.1f}\nG1 X40 Y{n * 0.8:.1f} E1\n"
+        said = " ".join(self.verdict(gcode=code))
+        self.assertIn("7.2 mm of overhang wall in all leans out more than 70 degrees", said)
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d) / "a.3mf", {}, gcode=code)
+            self.assertEqual(check(Path(d) / "a.3mf", {}, 1)[1]["steep_mm"], 7.2)
+
     def test_brims_and_supports_do_not_stand_in_for_the_part(self):
         for kind in ("Brim", "Support", "Support interface", "Support transition", "Skirt", "Prime tower"):
             with self.subTest(kind):
@@ -192,7 +249,7 @@ class File(unittest.TestCase):
     def skin(self, *parts):
         with tempfile.TemporaryDirectory() as d, ZipFile(Path(d) / "a.zip", "w") as z:
             shapes(z, parts)
-            return list(surface(z)), left_out(z, {spot(10, 20, 30)})
+            return [(name, area, *at) for name, area, at, _ in surface(on_plate(z))], left_out(z, {spot(10, 20, 30)})
 
     def test_plastic_counts_for_one_step_in_every_direction(self):
         # Specks 0.02 mm wide around the only plastic, at (10, 20, 30). A step is 0.5 mm.

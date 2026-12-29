@@ -1,6 +1,20 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — Ordinary models were blocked, and steep ones were not
+- **Symptom:** a post sunk into a base was "499 mm2 missing from the print". A flare at 78 degrees passed with "0 mm sticking out over nothing".
+- **Root cause:** the new check for missing plastic also looked at faces buried inside another body. And any line within 1.3 mm of plastic below counted as held, which at 0.2 mm layers allows 81 degrees.
+- **Fix:** buried faces are skipped, and the outward steps of a leaning wall are added up over the layers. Tried on 30 real slices. Found by a reviewer that had not written it.
+
+## 2026-12-29 — Two commands at the same moment could lose or mix records
+- **Symptom:** of two notes written together one was lost, every time. Two handovers to one name, or two strength tests, could use each other's files.
+- **Root cause:** read, change, write without a lock, and fixed names for temporary files.
+- **Fix:** a lock around the log, and a temporary name for each command. Found separately by two reviewers.
+
+## 2026-12-29 — Strength used an outdated data sheet
+- **Root cause:** Bambu's old link still serves sheet V2.0 (39 and 35 MPa). V3.0 says 35 and 31.
+- **Fix:** 31 along and 14 across. A dated or versioned link is worth looking for.
+
 ## 2026-12-29 — A test with a deliberate break kept failing after the break was undone
 - **Root cause:** the file went back within the same second and at the same size, so Python kept using its cached copy of the broken one.
 - **Fix:** delete `__pycache__`, or run such tests with `PYTHONDONTWRITEBYTECODE=1`.
@@ -56,10 +70,3 @@
 ## 2026-12-28 — A print without supports and with 2 walls instead of 6 passed
 - **Root cause:** the checks covered printer, plate and filament only.
 - **Fix:** walls, infill and supports must be decided, and every setting is read back from the sliced file.
-
-## 2026-12-28 — The MCP server trusted too much
-- **Symptom:** a downloaded project could name slicer options that write files, and the access code went to any printer with a valid certificate.
-- **Fix:** only names in Bambu's own process preset pass, and the certificate must name the printer's serial.
-
-## 2026-12-26 — Checking an old slice again made it count as current
-- **Fix:** only a new slice can do that.

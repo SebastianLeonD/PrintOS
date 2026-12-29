@@ -12,7 +12,9 @@ BELOW = 0.65  # mm: supports stop a little under the part, so look this far down
 # Longest line in mm that may be laid over nothing. A bridge is straight and held at both ends; a loose line is not.
 # 5 is where bridges stop being clean (knowledge/orientation.md). 10 is a cautious choice, not a measured limit.
 # A floating line touches nothing anywhere: the part starts in mid-air there, however small it is.
-LIMITS = {"loose": 5, "bridge": 10, "floating": 1}
+# Steep: how far a wall leans out sideways, layer upon layer, wherever it leans more than STEEP from upright.
+LIMITS = {"loose": 5, "bridge": 10, "floating": 1, "steep": 5}
+STEEP = 70  # degrees. Bambu gives 55 for PLA, others up to 75: past 55 it gets rough, so this blocks only the clearly bad
 NEAR = 0.5  # mm: surface with no plastic within one to two of these, in each direction, was left out of the print
 LOST = 2    # mm2 of such surface that is let through: the very tip of a point is always thinner than a line
 NOT_PART = ("Brim", "Skirt", "Support", "Prime tower")
@@ -52,8 +54,8 @@ def spot(x, y, z):
     return round(x / NEAR), round(y / NEAR), round(z / NEAR)
 
 
-def surface(z):
-    """The skin of every model as it lies on the plate, as (name, area, x, y, z) for each piece of about 1 mm."""
+def on_plate(z):
+    """Every triangle of every model as it lies on the plate, as (name, corners)."""
     core = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
     path = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
     trees, main = {}, "3D/3dmodel.model"
@@ -77,26 +79,61 @@ def surface(z):
 
     for item in ET.fromstring(z.read(main)).iter(core + "item"):
         for t in triangles(main, item.get("objectid")):
-            a, b, c = moved(t, item.get("transform"))
-            u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
-            area = math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2
-            n, m = (max(1, math.ceil(math.hypot(*side))) for side in (u, v))
-            inside = [((i + 0.5) / n, (j + 0.5) / m) for i in range(n) for j in range(m)]
-            inside = [(f, g) for f, g in inside if f + g <= 1]
-            for f, g in inside:
-                yield names.get(item.get("objectid"), "a part"), area / len(inside), *(
-                    p + f * q + g * r for p, q, r in zip(a, u, v))
+            yield names.get(item.get("objectid"), "a part"), moved(t, item.get("transform"))
+
+
+def surface(shapes):
+    """The skin of the models, as (name, area, place, direction outwards) for each piece of about 1 mm."""
+    for name, (a, b, c) in shapes:
+        u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+        out = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+        twice = math.hypot(*out)
+        if not twice:
+            continue
+        n, m = (max(1, math.ceil(math.hypot(*side))) for side in (u, v))
+        inside = [((i + 0.5) / n, (j + 0.5) / m) for i in range(n) for j in range(m)]
+        inside = [(f, g) for f, g in inside if f + g <= 1]
+        for f, g in inside:
+            yield (name, twice / 2 / len(inside), [p + f * q + g * r for p, q, r in zip(a, u, v)], [w / twice for w in out])
+
+
+def bodies_around(shapes):
+    """A function that says how many bodies hold a point: surfaces above it that close a body, less those that open one."""
+    size, columns = 2, {}
+    for _, t in shapes:
+        (x0, x1), (y0, y1) = ((math.floor(min(p[i] for p in t) / size), math.floor(max(p[i] for p in t) / size)) for i in (0, 1))
+        for i in range(x0, x1 + 1):
+            for j in range(y0, y1 + 1):
+                columns.setdefault((i, j), []).append(t)
+
+    def count(x, y, height):
+        x, y, depth = x + 1.37e-5, y + 2.11e-5, 0  # a hair aside, so as not to look exactly along an edge
+        for a, b, c in columns.get((math.floor(x / size), math.floor(y / size)), ()):
+            area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            if abs(area) > 1e-12:
+                s = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area
+                t = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area
+                if min(s, t, 1 - s - t) >= 0 and a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2]) > height:
+                    depth += 1 if area > 0 else -1
+        return depth
+    return count
 
 
 def left_out(z, made):
     """Surface of each model with no plastic near it, as name: [mm2, x, y, z of one such place]."""
-    lost, near = {}, [(a, b, c) for a in (0, -1, 1) for b in (0, -1, 1) for c in (0, -1, 1)]
-    skin = list(surface(z))
-    if not skin:
+    near = [(a, b, c) for a in (0, -1, 1) for b in (0, -1, 1) for c in (0, -1, 1)]
+    shapes = list(on_plate(z))
+    if not shapes:
         raise ValueError("no model in the file to compare the print with")
-    for name, area, *at in skin:
+    bare = []
+    for name, area, at, out in surface(shapes):
         i, j, k = spot(*at)
         if not any((i + a, j + b, k + c) in made for a, b, c in near):
+            bare.append((name, area, at, out))
+    lost, around = {}, bodies_around(shapes) if bare else None
+    for name, area, at, out in bare:
+        # A surface that runs inside another body is no surface of the print: there is only infill.
+        if around(*(p + 0.01 * w for p, w in zip(at, out))) <= 0:
             lost.setdefault(name, [0, *at])[0] += area
     return lost
 
@@ -108,14 +145,31 @@ def toolpath(lines):
     anchor = None  # where the line last touched something, if it did
     plastic, made = {}, set()
     worst = dict.fromkeys(LIMITS, (0, 0, 0, 0, ""))
-    near = [(a, b) for a in range(-4, 5) for b in range(-4, 5)]
+    # Nearest cells first, each with the least distance that two points in cells so far apart can have.
+    near = sorted(((math.hypot(a, b) - math.sqrt(2)) * CELL, a, b) for a in range(-4, 5) for b in range(-4, 5))
+    allowed = 0
 
     def held(px, py):
+        """None if nothing below holds this point up, else how far the wall under it has leaned out too steeply so far."""
+        if z == first:
+            return 0
         i, j = round(px / CELL), round(py / CELL)
-        if z == first or any((i, j) in cells for cells in below):
-            return True
-        return any((i + a, j + b) in cells and math.dist(cells[i + a, j + b], (px, py)) <= HOLD
-                   for cells in below for a, b in near)
+        lean = None
+        for cells in below:  # the layer right under this one first: only that one says how far the wall has come
+            nearest = math.inf
+            for least, a, b in near:
+                if least > nearest:
+                    break
+                if (i + a, j + b) in cells:
+                    qx, qy, before = cells[i + a, j + b]
+                    away = math.hypot(qx - px, qy - py)
+                    if away <= HOLD and before is None or away <= allowed and lean is None:
+                        return 0  # on a support, or on plastic that is right below
+                    if away <= HOLD and away < nearest:
+                        nearest, found = away, before
+            if nearest < math.inf and lean is None:
+                lean = found + nearest
+        return lean
 
     def finish(end=None):
         nonlocal run
@@ -137,7 +191,10 @@ def toolpath(lines):
             first = z if first is None else first
             here = layers.setdefault(z, {})
             layers = {h: cells for h, cells in layers.items() if h > z - BELOW or h == z}
-            below = [cells for h, cells in layers.items() if h < z - 0.01]
+            below = [cells for h, cells in sorted(layers.items(), key=lambda layer: -layer[0]) if h < z - 0.01]
+            # Points lie up to half a cell to either side of the nearest one below, so that much is not leaning.
+            under = max((h for h in layers if h < z - 0.01), default=z)
+            allowed = math.hypot((z - under) * math.tan(math.radians(STEEP)), CELL / 2)
         elif re.match(r"M82\b", line):
             raise ValueError("Absolute extrusion is not supported")
         elif re.match(r"G[123] ", line):
@@ -148,11 +205,15 @@ def toolpath(lines):
                 plastic[kind] = plastic.get(kind, 0) + word["E"]
                 step, points = path_points(x, y, nx, ny, word)
                 for px, py in points:
-                    here[round(px / CELL), round(py / CELL)] = px, py
-                    if not kind.startswith(NOT_PART):
+                    part = not kind.startswith(NOT_PART)
+                    lean = held(px, py)
+                    here[round(px / CELL), round(py / CELL)] = px, py, lean if lean and "wall" in kind else 0 if part else None
+                    if part:
                         made.add(spot(px, py, z))
+                        if lean and "wall" in kind and lean > worst["steep"][0]:
+                            worst["steep"] = lean, round(px), round(py), z, kind
                     # The slicer steps out by itself between a support and its denser top.
-                    if kind == "Support transition" or held(px, py):
+                    if kind == "Support transition" or lean is not None:
                         finish((px, py))
                         anchor = (px, py)
                     else:
@@ -204,11 +265,13 @@ def check(path, want, objects):
                          support_grams=round(grams * support / total, 1),
                          loose_mm=round(max(worst["loose"][0], worst["floating"][0]), 1),
                          bridge_mm=round(worst["bridge"][0], 1),
+                         steep_mm=round(worst["steep"][0], 1),
                          studio=next((h.get("value") for h in info.iter("header_item")
                                       if h.get("key") == "X-BBL-Client-Version"), "unknown"))
             for slot, how, fix in (
                     ("floating", "starts in mid-air", "Turn the part or turn supports on"),
                     ("loose", "sticks out over nothing", "Turn the part, turn supports on, or change that spot in the design"),
+                    ("steep", f"in all leans out more than {STEEP} degrees from upright", "Its underside will droop. Make it steeper, turn the part or turn supports on"),
                     ("bridge", "spans a gap", "Turn the part or turn supports on. If it is hidden inside the part, use denser infill")):
                 length, px, py, height, kind = worst[slot]
                 if length > LIMITS[slot]:
@@ -219,7 +282,8 @@ def check(path, want, objects):
                 if area > LOST:
                     problems.append(
                         f"{area:.0f} mm2 of the surface of {re.sub(r'^[0-9]+-', '', name)} is missing from the print, for example at height {height:.1f} mm "
-                        f"(x {px:.0f}, y {py:.0f}). It is probably thinner than one line of plastic. Make it at least 0.8 mm thick")
+                        f"(x {px:.0f}, y {py:.0f}). It is probably thinner than one line of plastic: "
+                        "make it at least 0.8 mm thick. If it is a sharp edge, cut it off blunt")
     except (BadZipFile, OSError, KeyError, ValueError, TypeError, ET.ParseError) as exc:
         problems.append(f"Cannot read the sliced file: {exc!r}")
     return problems, facts

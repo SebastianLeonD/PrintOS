@@ -52,8 +52,9 @@ def answer(args):
         raise ValueError("--lead must be from 1 to 80 degrees and --catch from 1 to 90, measured from the push direction")
     if not 1 <= args.arms <= 20:
         raise ValueError("--arms must be from 1 to 20")
-    if overlap <= play:
-        raise ValueError(f"DOES NOT CATCH: {overlap:g} mm of hook in {play:g} mm of play. Make the hook stick out more")
+    slip = play if args.arms > 1 else 2 * play  # one hook alone can move away from its catch by the play on both sides
+    if overlap <= slip:
+        raise ValueError(f"DOES NOT CATCH: {overlap:g} mm of hook in {slip:g} mm of play. Make the hook stick out more")
     if length < 5 * thick:
         raise ValueError(f"Cannot tell: the beam is only {length / thick:.1f} times as long as thick, and this is for 5 or more. "
                          f"Make it at least {5 * thick:g} mm long, or print a test clip")
@@ -64,7 +65,7 @@ def answer(args):
     def stretch(bend, root):
         return strain(length, thick, bend) * root
     # Pushed to one side of its play, one arm bends by the whole overlap.
-    bend, soft = (overlap, overlap - play), 1 / (1 + GIVES * thick / length)
+    bend, soft = (overlap, overlap - slip), 1 / (1 + GIVES * thick / length)
     limits, root = TAKES[args.layers], (corner(fillet, thick), soft)
     high, low = stretch(bend[0], root[0]), stretch(bend[1], root[1])
     print(f"The root stretches {100 * low:.1f} to " + (f"{100 * high:.1f}%" if high < math.inf else "an unknown %, as its corner is sharp")
@@ -82,7 +83,7 @@ def answer(args):
         over = stretch(bend[0], corner(thick, thick)) / limits[0]  # with a well rounded root
         if over >= 1:
             longer, less = math.ceil(10 * length * math.sqrt(over) + .1) / 10, math.floor(10 * overlap / over - .1) / 10
-            changes.append(f"make the beam {longer:g} mm long" + (f" or the overlap {less:g} mm" if less > play else ""))
+            changes.append(f"make the beam {longer:g} mm long" + (f" or the overlap {less:g} mm" if less > slip else ""))
         print("To change: " + "; ".join(changes) + ".")
         if fillet < thick / 2 and over >= 1:
             print("That length or overlap counts on the rounded root.")
@@ -98,10 +99,12 @@ def answer(args):
         worst, best = zip(*guesses.values())
         # Leaning makes the lead-in steeper and the catch easier.
         for what, face, way in (("Push in", args.lead, 1), ("Pull out", args.catch, -1)):
-            least, top = force(*best, way < 0, face, way), force(*worst, way > 0, face, way)
+            # Bending further pushes harder but also leans a steep catch open, so the least can lie anywhere in between.
+            least = min(force(bend[1] + (bend[0] - bend[1]) * i / 50, *best[1:], way < 0, face, way) for i in range(51))
+            top = force(*worst, way > 0, face, way)
             print(f"{what}: " + ("it does not slide out; something has to break." if least == math.inf else
-                                 f"{least:.1f} N or more. It may jam and break instead." if top == math.inf else
-                                 f"{least:.1f} to {top:.1f} N for {args.arms} arm{'s' * (args.arms > 1)}."))
+                                 f"{math.floor(least * 10) / 10:.1f} N or more. It may jam and break instead." if top == math.inf else
+                                 f"{math.floor(least * 10) / 10:.1f} to {math.ceil(top * 10) / 10:.1f} N for {args.arms} arm{'s' * (args.arms > 1)}."))
         print("10 N is the weight of 1 kg. The guess that matters most for force:",
               # 45 at most, so that a steep lead-in that jams still leaves numbers to compare
               most(lambda *g: force(*g, True, min(args.lead, 45), 1), guesses) + ".")

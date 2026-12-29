@@ -14,6 +14,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 from core import clip, heat, motion, slicer, stl, strength
 from core.check import check
 
@@ -89,6 +94,9 @@ def junk(path):
 def snapshot(project, config):
     """What the print depends on: input files, choices in project.json and Bambu's presets, but not the request text."""
     inputs = project / "inputs"
+    for f in inputs.rglob("*"):
+        if f.is_symlink() and f.is_dir():
+            raise ValueError(f"{f.name} in inputs/ is a link to another folder, so a change there would go unnoticed. Copy the files in")
     files = {str(f.relative_to(inputs)): digest(f) for f in sorted(inputs.rglob("*"))
              if f.is_file() and not junk(f.relative_to(inputs))}
     choices = {k: v for k, v in config.items() if k != "request"}
@@ -115,8 +123,11 @@ def record(folder):
 
 
 def log(project, **event):
-    events = history(project) + [dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", **event)]
-    save(project / "log.json", events)
+    with (project / ".log.lock").open("w") as lock:
+        if fcntl:  # two commands at once would each write back what they read, and one entry would be gone
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        events = history(project) + [dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", **event)]
+        save(project / "log.json", events)
 
 
 def history(project):
@@ -288,7 +299,8 @@ def summary(run):
     choices = run["inputs"]["choices"]
     used = run["inputs"]["profile"]
     lines = [f"{facts['minutes']} min, {facts['grams']} g, of which {facts['support_grams']} g is support",
-             f"Longest line sticking out over nothing {facts['loose_mm']} mm, longest bridge {facts['bridge_mm']} mm",
+             f"Longest line sticking out over nothing {facts['loose_mm']} mm, longest bridge {facts['bridge_mm']} mm, "
+             f"leaning out steeper than prints well {facts.get('steep_mm', '?')} mm",
              f"{used['printer']}, {used['filament']} {used['colour']}, {used['plate']}",
              "Settings: " + ", ".join(f"{k} {v}" for k, v in choices["settings"].items())]
     lines += [f"{name}: {' x '.join(map(str, size))} mm as it sits on the plate" for name, size in run["sizes"].items()]
@@ -353,11 +365,14 @@ def ready(project, config, target, reason):
         if status(project, load(project)) != (folder, [], problems):
             raise ValueError("Something changed while the owner was deciding. Run status and ask again")
         log(project, kind="override", run=folder.name, text=f"{reason} | " + "; ".join(problems))
-    copy = target.with_name(f".{target.name}.new")
+    copy = target.with_name(f".{target.name}.{os.getpid()}.new")  # its own name, so two at once cannot mix
     shutil.copyfile(folder / "slice.3mf", copy)
     if digest(copy) != read(folder / "run.json")["sha256"]:
         copy.unlink()
         raise ValueError("The copy came out different. Try again")
+    if status(project, load(project)) != (folder, [], problems):
+        copy.unlink()
+        raise ValueError("Something changed while the file was being copied. Run status and try again")
     if target.exists() and digest(target) != digest(copy):
         kept = project / "replaced"
         kept.mkdir(exist_ok=True)
@@ -386,10 +401,10 @@ def orient(project, config, extra):
         poses = dict.fromkeys([tuple(config["rotate"]), *POSES, *extra])
         with ThreadPoolExecutor(3) as pool:
             results = list(pool.map(attempt, poses))
-    print(f"{'rotate x,y,z':<16}{'minutes':>8}{'grams':>8}{'support g':>11}{'loose mm':>10}{'bridge mm':>11}  checks")
+    print(f"{'rotate x,y,z':<16}{'minutes':>8}{'grams':>8}{'support g':>11}{'loose mm':>10}{'bridge mm':>11}{'steep mm':>10}  checks")
     for pose, problems, facts in sorted(results, key=lambda r: (bool(r[1]), r[2].get("minutes", 1e9))):
-        numbers = [facts.get(k, "-") for k in ("minutes", "grams", "support_grams", "loose_mm", "bridge_mm")]
-        print(f"{','.join(map(str, pose)):<16}{numbers[0]:>8}{numbers[1]:>8}{numbers[2]:>11}{numbers[3]:>10}{numbers[4]:>11}  "
+        numbers = [facts.get(k, "-") for k in ("minutes", "grams", "support_grams", "loose_mm", "bridge_mm", "steep_mm")]
+        print(f"{','.join(map(str, pose)):<16}{numbers[0]:>8}{numbers[1]:>8}{numbers[2]:>11}{numbers[3]:>10}{numbers[4]:>11}{numbers[5]:>10}  "
               + ("; ".join(problems)[:110] or "passed"))
     print("Layers are the weak direction: rule out poses where the load pulls layers apart. If speed and supports "
           "still disagree, ask the owner which matters. Then set rotate in project.json.")
@@ -421,8 +436,9 @@ def test_strength(project, config, step, study, limits):
         raise ValueError("text-to-cad could not read this:\n" + (listed.stdout + listed.stderr).strip()[-900:])
     wanted = read(files[1])
     print("\n".join(strength.name_faces(wanted, json.loads(listed.stdout)["faces"])))
-    out = folder / "strength"
-    shutil.rmtree(out, ignore_errors=True)
+    kept = folder / "strength"
+    scratch = TemporaryDirectory(dir=folder)  # its own folder, or two tests at once could read each other's answer
+    out = Path(scratch.name) / "strength"
     solve = subprocess.run(["cad", "step", "solve", files[0], "--study", json.dumps(wanted), "--out", out, "--deck"],
                            capture_output=True, text=True, timeout=900)
     result = read(out / "result.json") if (out / "result.json").is_file() else {}
@@ -434,6 +450,9 @@ def test_strength(project, config, step, study, limits):
     results, beside = strength.compare(out, dict.fromkeys([now, *POSES]), limits)
     for path in out.glob("ccx.*"):
         path.unlink()  # tens of megabytes, and made again in seconds
+    shutil.rmtree(kept, ignore_errors=True)
+    shutil.copytree(out, kept)
+    scratch.cleanup()
     print(f"{'rotate x,y,z':<16}{'times stronger':>15}  gives way first")
     for pose, times, where, stress, place in results:
         times = math.floor(times * 10) / 10  # 2.96 must not read as 3
@@ -445,7 +464,7 @@ def test_strength(project, config, step, study, limits):
             print(f"text-to-cad: {finding['message']}")
     log(project, kind="strength", run=folder.name,
         text=f"{times:.1f} times what {study} needs as it prints now; gives way first {where} near {place}")
-    print(f"Pictures are in {out}. Aim for 3 or more. This assumes solid plastic and one steady push: thin walls, low infill, "
+    print(f"Pictures are in {kept}. Aim for 3 or more. This assumes solid plastic and one steady push: thin walls, low infill, "
           f"drops, heat and months of load all lower it. Right beside the held faces the model reads up to {beside:.1f} MPa. "
           "That is usually false and is left out, but look there in stress.png.")
 
@@ -584,6 +603,8 @@ def main(argv=None):
     if project.is_relative_to(ROOT):
         raise ValueError("Keep projects outside the PrintOS folder, which is public")
     if args.command == "new":
+        if (project / "project.json").exists():
+            raise ValueError(f"{project.name} exists already. Change its project.json instead")
         (project / "inputs").mkdir(parents=True)
         save(project / "project.json", dict(request=args.request, profile="a1", profile_changes={}, build=[], models=[], sizes=[],
                                             rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))

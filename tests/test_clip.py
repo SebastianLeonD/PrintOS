@@ -63,8 +63,8 @@ class Formulas(unittest.TestCase):
 class Command(unittest.TestCase):
     def test_whole_answer_by_hand(self):
         # 10 x 1 x 6 mm, bends 0.5 to 1 mm: strain 1.5 x 1 x 1 / 100 = 1.5%, x 1.2 = 1.8% at worst.
-        # At best 0.75% / (1 + 5 / 10) = 0.5%.
-        said = run(beam="10,1,6", fillet=.5, overlap=1, play=.5, lead=45, catch=45, arms=1)
+        # One hook alone can move away by the play on both sides, 2 x 0.25. At best 0.75% / (1 + 5 / 10) = 0.5%.
+        said = run(beam="10,1,6", fillet=.5, overlap=1, play=.25, lead=45, catch=45, arms=1)
         self.assertIn("stretches 0.5 to 1.8%", said)
         self.assertIn("takes 2.0 to 6.2%", said)
         self.assertIn("SURVIVES being pushed in once: 1.1 times", said)
@@ -75,9 +75,9 @@ class Command(unittest.TestCase):
         self.assertEqual(newtons(said, "Push in"), [.8, 20.8])
         self.assertEqual(newtons(said, "Pull out"), [.7, 13.0])
         twice = run(beam="10,1,6", fillet=.5, overlap=1, play=.5, lead=45, catch=45, arms=2)
-        self.assertEqual(newtons(twice, "Push in"), [1.7, 41.6])
+        self.assertEqual(newtons(twice, "Push in"), [1.6, 41.6])  # 1.69 and 41.57: the low end is rounded down, the high end up
         # Standing up: 0.1 x 3020 x .015 x 1.05 x 3.5664 = 16.96 and 0.1 x 590 x .005 x 1.1739 = 0.346.
-        self.assertEqual(newtons(run(beam="10,1,6", fillet=.5, overlap=1, play=.5, lead=45, catch=45, arms=1, layers="across"), "Push in"),
+        self.assertEqual(newtons(run(beam="10,1,6", fillet=.5, overlap=1, play=.25, lead=45, catch=45, arms=1, layers="across"), "Push in"),
                          [.3, 17.0])
 
     def test_verdict_turns_at_the_limits(self):
@@ -124,7 +124,10 @@ class Command(unittest.TestCase):
         self.assertIn("SURVIVES", run(overlap=.2, fillet=.3))
 
     def test_steep_faces(self):
-        self.assertIn("Pull out: it does not slide out", run(catch=90))
+        self.assertIn("Pull out: it does not slide out", run(catch=90, overlap=.2, play=.1))
+        # Bending 1 mm needs twice the push of 0.5 mm, but leans the hook 8.531 degrees and not 4.289. At 88 that opens it more:
+        # tan 79.469 = 5.3794, (.08 + 5.3794) / (1 - .4304) = 9.5838, x 1.44 = 13.80 N. At 0.5 mm: 24.0 N.
+        self.assertIn("Pull out: 13.8 N or more", run(beam="10,1,6", fillet=.5, overlap=1, play=.25, lead=45, catch=88, arms=1))
         self.assertRegex(run(catch=75), r"Pull out: [\d.]+ N or more")
         self.assertRegex(run(lead=70), r"Push in: [\d.]+ N or more")
         self.assertNotRegex(run(catch=90, lead=80), r"\b(inf|nan)\b")
@@ -138,7 +141,7 @@ class Command(unittest.TestCase):
 
     def test_outside_the_formulas_it_refuses(self):
         for change, words in ((dict(beam="5.9,1.2,5"), "Cannot tell: the beam is only"), (dict(overlap=2.5), "Cannot tell: the hook bends"),
-                              (dict(overlap=.15), "DOES NOT CATCH"), (dict(beam="12,1.2"), "--beam"), (dict(beam="nan,1,5"), "--beam"),
+                              (dict(overlap=.15), "DOES NOT CATCH"), (dict(overlap=.3, arms=1), "DOES NOT CATCH: 0.3 mm of hook in 0.3"), (dict(beam="12,1.2"), "--beam"), (dict(beam="nan,1,5"), "--beam"),
                               (dict(fillet=-1), "--fillet"), (dict(play="x"), "--play"), (dict(lead=0), "--lead"), (dict(lead=81), "--lead"),
                               (dict(catch="nan"), "--catch"), (dict(catch=91), "--catch"), (dict(arms=0), "--arms")):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, words):

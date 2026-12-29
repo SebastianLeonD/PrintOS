@@ -8,7 +8,9 @@ import struct
 import sys
 import tempfile
 import unittest
+import threading
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -275,6 +277,61 @@ class Project(Workbench):
         self.run_("ready", self.target)
         self.assertEqual(len(list((self.p / "replaced").iterdir())), 1)
         self.assertEqual([f.name for f in self.dest.iterdir()], [self.target.name])
+
+    def test_a_damaged_copy_is_not_handed_over(self):
+        self.start()
+        self.target.write_bytes(b"older print")
+        self.run_("slice", "--why", "x")
+        with mock.patch.object(printos.shutil, "copyfile", lambda _, copy: copy.write_bytes(b"half")):
+            self.assertIn("came out different", self.run_("ready", self.target, ok=False))
+        self.assertEqual([(f.name, f.read_bytes()) for f in self.dest.iterdir()], [(self.target.name, b"older print")])
+
+    def test_a_change_during_the_copy_stops_the_handover(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        copy = shutil.copyfile
+
+        def slow_copy(a, b):
+            copy(a, b)
+            (self.p / "inputs/new.txt").write_text("x")
+        with mock.patch.object(printos.shutil, "copyfile", slow_copy):
+            self.assertIn("Something changed", self.run_("ready", self.target, ok=False))
+        self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_notes_written_at_the_same_moment_are_all_kept(self):
+        self.start()
+        read_all, together = printos.history, threading.Barrier(2, timeout=0.3)
+
+        def slowly(project):
+            events = read_all(project)
+            with contextlib.suppress(threading.BrokenBarrierError):
+                together.wait()  # both have read before either writes, unless one has to wait for the other
+            return events
+        with mock.patch.object(printos, "history", slowly), ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda text: printos.log(self.p, kind="note", run=None, text=text), ("one", "two")))
+        self.assertEqual(sorted(e["text"] for e in read_all(self.p)), ["one", "two"])
+
+    def test_new_never_empties_a_project(self):
+        self.start()
+        before = (self.p / "project.json").read_text()
+        shutil.rmtree(self.p / "inputs")
+        self.assertIn("exists already", self.run_("new", "again", ok=False))
+        self.assertEqual((self.p / "project.json").read_text(), before)
+
+    def test_a_linked_folder_is_refused(self):
+        self.start()
+        (self.root / "shared").mkdir()
+        (self.p / "inputs/shared").symlink_to(self.root / "shared")
+        self.assertIn("link to another folder", self.run_("slice", "--why", "x", ok=False))
+
+    def test_a_filament_for_another_printer_is_refused(self):
+        preset = self.root / "presets/filament/Generic PETG @BBL A1.json"
+        for printers, ok in ((["Bambu Lab X1 0.4 nozzle"], False), (["Bambu Lab X1 0.4 nozzle", "Bambu Lab A1 0.4 nozzle"], True), ([], True)):
+            shutil.rmtree(self.p, ignore_errors=True)
+            preset.write_text(json.dumps({"filament_type": ["PETG"], "compatible_printers": printers}))
+            self.start(profile_changes={"filament": "Generic PETG @BBL A1"})
+            said = self.run_("slice", "--why", "x", ok=ok)
+            self.assertEqual("is made for Bambu Lab X1" in said, not ok, printers)
 
     def test_it_keeps_asking_how_the_print_came_out(self):
         self.start()

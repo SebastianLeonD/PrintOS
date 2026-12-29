@@ -22,8 +22,8 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **Heat is a hand calculation.** CalculiX landed inside its range on nine plates, and a simulation must guess the air film too.
 - **Clips are a hand calculation.** CalculiX agreed within a third on rounded hooks, and PLA's own limits are known far less well than that.
 - **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
-- **What is missing is found from the surface.** Every square millimetre or so of each model must have plastic within 0.5 to 1 mm; up to 2 mm2 may be missing, because the tip of a point always is.
-- **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
+- **What is missing is found from the surface.** Every square millimetre or so of each model must have plastic within 0.5 to 1 mm; up to 2 mm2 may be missing, because the tip of a point always is. Faces that run inside another body of the model do not count: only infill belongs there.
+- **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating, and 5 mm of leaning out more than 70 degrees, added up layer by layer. They are choices, not measurements: Bambu gives 55 degrees for PLA, and past that a print gets rough long before it fails. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
 - **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.
 - **Strength across layers is taken as 14 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
 
@@ -31,6 +31,9 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
 - An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.
 - A detail that reaches less than about 1 mm out of the part, such as thin raised letters, can be left out of the print unnoticed. So can a gap or hole that closes up.
+- One line may lie up to 1.3 mm beside the plastic below it and still count as held, so a ledge that narrow passes.
+- A raft and vase mode are always blocked as missing plastic. A sharp edge, such as a doorstop's, is blocked until it is cut blunt.
+- Nothing compares the model inside the sliced file with the one that went in. It has never been seen to differ.
 - Lengths are measured in steps of 0.4 mm, so a line within that of a limit can fall either way.
 - One plate and one filament per project. STL only.
 - The tests use a stand-in for Bambu Studio, so try a real slice after changing `core/slicer.py` or `core/check.py`.
