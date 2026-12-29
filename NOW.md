@@ -3,6 +3,8 @@
 ## Running
 Projects, rebuild, slicing, checks, pose comparison, handover, records and search work on a Mac with Bambu Studio 2.9.2 and the A1 profile. The Bambu MCP server reads and changes saved projects.
 
+The app (`python3 -m app`, or the Mac window from `tools/window.sh`) shows every part on the plate and has a chat that works on them. Tried with a real part from sentence to slice on 2026-12-29.
+
 ## Never without the owner's yes
 Start a print, install software, publish private designs, copy in code whose license does not fit MIT.
 
@@ -17,7 +19,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 - "Checks passed" says nothing about fit or strength.
 
 ## Not tried yet
-A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
+The owner using the app for a week. A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
 1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
@@ -27,7 +29,7 @@ A person editing in Studio's window (its engine is tested). Reading status from 
 
 ## Long run
 What desktop CAD programs such as Fusion do, for the owner and the AI together:
-- See everything: the part, its joints moving, stress colours, heat, the print pose and the slice, in one place.
+- See everything (the app is the start): the part, its joints moving, stress colours, heat, the print pose and the slice, in one place.
 - Design by hand there too, with the AI able to carry on from the owner's changes and the other way round. What this should look like is not decided.
 - More simulation: bending snaps, force and friction, several joints at once.
 Look first at what text-to-cad's own viewer and existing programs already do. Build only what is missing.

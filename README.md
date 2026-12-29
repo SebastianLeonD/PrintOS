@@ -33,6 +33,12 @@ cd PrintOS
 ```
 Open the folder in your AI agent and ask for something. It reads [AGENTS.md](AGENTS.md), and your projects go in a `Projects` folder beside this one, never inside it.
 
+There is also an app: every part in 3D on the plate, whether it can be printed, how it came out, and a chat with your own [Claude Code](https://claude.com/code) that asks before it changes anything. It runs on your computer only.
+```sh
+python3 -m app                       # in the browser
+tools/window.sh ~/Applications       # or build a Mac window for it, needs Apple's command line tools
+```
+
 By hand:
 ```sh
 python3 -m core new ../Projects/clip "A clip that holds a 6 mm cable under a desk"
