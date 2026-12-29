@@ -4,7 +4,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 ## Folder map
 - `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
 - `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models and splits them into bodies. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
-- `app/`: the app, `python3 -m app`. `parts.py` reads the records for the page, `chat.py` runs `claude` and decides what needs a yes, `__main__.py` is the server, `page/` the page (`view.js` is the 3D view), `window/PrintOS.swift` the Mac window, built by `tools/window.sh FOLDER`.
+- `app/`: the app, `python3 -m app`. `parts.py` reads the records for the page, `chat.py` runs `claude` and decides what needs a yes, `__main__.py` is the server, `sizes.py` changes numbers in a design and goes back to a version, `lines.py` reads the printed lines, `shows.py` gives the movement and the weak spots, `pictures.py` keeps photos, `page/` the page (`view.js` is the 3D view, `print.js`, `moves.js`, `sizes.js` and `chat.js` belong to the files above), `window/PrintOS.swift` the Mac window, built by `tools/window.sh FOLDER`.
 - `phone/`: the same page in Expo Go, started by `tools/phone.sh`. It holds no logic of its own.
 - `DESIGN.md`: why the app looks as it does.
 - `graphify-out/`: optional map of how notes, skills and code connect, redrawn by Graphify on every commit, never published.
@@ -43,10 +43,19 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **"Let it design"** (`designing` in `chat.py`) lists what is allowed; everything else asks. Python itself reads the script as it would be after the edit, and only modules for drawing pass: a list of forbidden words let 30 tricks through. It is a guard against accidents: a design script is code and can do what the owner can. The CAD tool runs in a server of its own, so a sandbox around the script would not hold it.
 - **One app for one computer** (a lock): two would write over each other's chats. A second start opens the first.
 - **The window owns the server.** It ends when its input closes, so also after a crash. No login item.
+- **A size changed by hand** is found with `ast`; the script is never run for that. Only the number itself is replaced, and the result is read again to prove that the rest is the same program. What was there is first kept in `replaced/DATE inputs/`, with a fingerprint of the result, so "Put it back" shows only while nothing else changed. Going back to a version copies only the files its record lists, if their hashes still match, and slices them as a new version.
+- **The printed lines come from the sliced file itself,** with the slicer's move and turn of each object undone, so they lie exactly on the drawn part. Kept in `DATA/lines`, the newest 40.
+- **`motion` also writes `moving.json`** (meshes, how each part turns and slides, where it hits) and `strength` a `strain.json` for each load. A surface point is as weak as the weakest element that touches it, so the picture never looks better than the answer. If the picture can't be made, the answer still stands.
+- **Photos** are kept twice: privately with the chat, and in the part's `photos/`, which never makes a slice stale. A picture is served only to who may see its chat.
+- **A message typed while Claude works waits on the server,** so a sleeping phone does not lose it. It goes only after an answer that ended well; otherwise it returns to the box.
 - **The page has no library:** one scene, flat shading and picking by box is all it needs. WebGL 2.
 
 ## Known limits
-- The app needs a Mac or Linux for the lock, Claude Code for the chat. The phone reaches it only while it runs on the Mac. Pictures can't be added to a chat yet.
+- Changing a size by hand does not reach numbers inside dictionaries, scripts that are not UTF-8, or designs with links in them. Only this part's own chat is held off; work from elsewhere is noticed by comparing just before writing. Nothing clears `replaced/` out.
+- Above 300,000 printed lines the lower layers show only their outside; above 3 million the drawn model is cut instead.
+- Comparing versions colours what can be seen from outside, and leaves out what differs less than about 0.1 mm.
+- A moving part is shown as drawn, not as printed, and only for the last movement test of a version. The direction of a load is not drawn.
+- The app needs a Mac or Linux for the lock, Claude Code for the chat. The phone reaches it only while it runs on the Mac.
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
 - `motion` accepts a part only if a body in the STL has its shape: every corner of the mesh within 0.005 mm of the drawn surface, every drawn corner in the mesh, each triangle on one drawn face, flats at most 0.2 mm off a curve. So a flat under 0.2 mm on a round printed part passes, with a remark. A same shape whose edges are split differently, a bare ring that was moved, and bodies that touch in the STL are refused. It does not count parts, nor notice that bodies overlap in the STL.
 - `ready` cannot know that a part carries weight or snaps, so it only says which tests were never run. One trivial size satisfies it.

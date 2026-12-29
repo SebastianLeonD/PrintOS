@@ -6,6 +6,10 @@ The owner chose the idea of a plate with everything standing on it, true to scal
 - **Blue painter's tape means "this waits for you"** and nothing else: on the plate, in the list, and around a question of Claude. Never use that blue for decoration.
 - **White is printed, see-through is not yet.** The slider cuts the part at a height; the inside is orange. The 0.2 mm layers show when you come close.
 - **One job sheet:** verdict, next step, facts folded away, then the talk. On a phone it is pulled up over the plate, and the plate moves up to stay in sight.
+- **Ways of looking are one at a time:** the part, its real print lines, its movement, its weak spots, or an earlier version. The way back is always in the same words, "Back to ...". An earlier version shows no button that acts on the newest.
+- **Colours that mean something:** walls white, filling orange, top and bottom lilac, supports raspberry. Compared versions: grey is the same, orange only old, violet only new. Weak spots go from pale to dark, so they also read without colour vision.
+- **The next step is one press,** never a sentence to think up: Fix it, Slice again, Put it back, Second opinion, Test it.
+- **What Claude did in a row is one quiet line** that opens. A dashed message has not been sent yet.
 - **One main button** at a time. A question says in plain words what will happen; the exact command is one press away. The wide permission comes last and says what it risks.
 - Colours: mat `#2b6152`, plate `#d1b578`, print `#f6f5ee`, sheet `#f1f6f3`, ink `#14302a`, tape `#2560a8`. Letters: DIN Alternate for names and numbers, Avenir Next for reading. Both come with Macs and iPhones; nothing is downloaded.
 - Motion only answers a press: the camera leans in to the part. While slicing, the part grows. Both stop when the system asks for less motion.

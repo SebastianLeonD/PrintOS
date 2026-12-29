@@ -3,7 +3,7 @@
 ## Running
 Projects, rebuild, slicing, checks, pose comparison, handover, records and search work on a Mac with Bambu Studio 2.9.2 and the A1 profile. The Bambu MCP server reads and changes saved projects.
 
-The app (`python3 -m app`, or the Mac window from `tools/window.sh`) shows every part on the plate and has a chat that works on them. Tried with a real part from sentence to slice on 2026-12-29. The phone version (`phone/`) is served to Expo Go by `tools/phone.sh`; not yet seen on a real phone. After `tools/window.sh` macOS asks for the Documents folder again, because each build is signed anew. With the screen locked macOS cancels that question by itself, which counts as a no: `tccutil reset SystemPolicyDocumentsFolder local.printos.window` lets it ask again. `python3 -m app` from a terminal works meanwhile.
+The app (`python3 -m app`, or the Mac window from `tools/window.sh`) shows every part on the plate and has a chat that works on them. Tried with a real part from sentence to slice on 2026-12-29. Since 2026-12-29 it also shows the real print lines, earlier versions and what changed, joints moving, weak spots in colour, and lets the owner change sizes, go back to a version and send photos. After an update of the app: quit and open it again. `tools/window.sh` must be run again for the picture button in the Mac window. The phone version (`phone/`) is served to Expo Go by `tools/phone.sh`; not yet seen on a real phone. After `tools/window.sh` macOS asks for the Documents folder again, because each build is signed anew. With the screen locked macOS cancels that question by itself, which counts as a no: `tccutil reset SystemPolicyDocumentsFolder local.printos.window` lets it ask again. `python3 -m app` from a terminal works meanwhile.
 
 ## Never without the owner's yes
 Start a print, install software, publish private designs, copy in code whose license does not fit MIT.
@@ -19,7 +19,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 - "Checks passed" says nothing about fit or strength.
 
 ## Not tried yet
-The owner using the app for a week. A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
+The owner using the app for a week. Photos from a real iPhone, and a real Claude chat with photos. A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
 1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
@@ -29,7 +29,7 @@ The owner using the app for a week. A person editing in Studio's window (its eng
 
 ## Long run
 What desktop CAD programs such as Fusion do, for the owner and the AI together:
-- See everything (the app is the start): the part, its joints moving, stress colours, heat, the print pose and the slice, in one place.
-- Design by hand there too, with the AI able to carry on from the owner's changes and the other way round. What this should look like is not decided.
+- See everything in one place. Done: the part, its joints moving, weak spots, the slice. Missing: heat, comparing print poses.
+- Design by hand there too, with the AI able to carry on from the owner's changes and the other way round. Changing the named sizes by hand works; drawing was left out on purpose.
 - More simulation: bending snaps, force and friction, several joints at once.
 Look first at what text-to-cad's own viewer and existing programs already do. Build only what is missing.

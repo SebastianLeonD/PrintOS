@@ -1,6 +1,14 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — App: "An empty plate" while it was still reading the parts
+- **Root cause:** the first screen was drawn before anything was known. After each change of PrintOS that took about 12 seconds, because every remembered check was thrown away with any change in `core/`.
+- **Fix:** it says it is opening, and only a change in `core/check.py`, which stands alone, makes the checks run again.
+
+## 2026-12-29 — The Mac window could not pick a file
+- **Root cause:** a WebKit window has no file picker unless the app gives it one, so a picture button does nothing there.
+- **Fix:** `runOpenPanelWith` in `PrintOS.swift`. Build the window again.
+
 ## 2026-12-29 — On the phone and in the Mac window: "PrintOS is not running any more"
 - **Symptom:** the page opened, every request failed, though the server ran. In Chrome all was well.
 - **Root cause:** the key was kept as `sessionStorage.key`. That is a built-in function, and Safari gives the function back.
@@ -62,12 +70,3 @@
 - **Root cause:** only the number was compared, the nearest surface was taken as the end, and `load` wanted the model to exist already.
 - **Fix:** every measured point states `gap` or `plastic`, bodies are counted along the line, and sizes may come first. Found by a reviewer that had not written it.
 
-## 2026-12-28 — Bambu Studio threw away our settings when it opened the file
-- **Symptom:** a checked file (4 walls, 20% infill, 13.7 g) became 2 walls, 15% and 9.7 g when sliced in the window.
-- **Root cause:** the command line leaves `different_settings_to_system` empty, and the window then returns to the preset's values. The checks read the file, never what the window makes of it.
-- **Fix:** `slicer.py` writes the list and the check demands it. The MCP server's `apply_settings` had the same fault and now does the same. Proven in Bambu Studio 2.9.2: the window's own slice gives the same grams and minutes. After a Bambu Studio update, compare those two numbers again.
-
-## 2026-12-28 — The strength test could give an answer it had no right to
-- **Symptom:** an old STEP file, a failed solve or half a solution still produced a strength, and 2.96 was shown as 3.0.
-- **Root cause:** only the existence of the solver's files was checked.
-- **Fix:** the STEP must come from the design script, the solution must be complete, and numbers round down.

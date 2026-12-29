@@ -18,7 +18,7 @@ HOME = Path(os.environ.get("PRINTOS_FOLDER") or ROOT.parent).resolve()  # the pr
 PROJECTS = HOME / "Projects"
 DATA = Path(os.environ.get("PRINTOS_APP_DATA") or Path.home() / ".printos/app")
 ASKED = re.compile(r"(.*): asked ([\d.]+) mm, measured ([\d.]+) mm along [XYZ] \((?:gap|plastic|whole model)\)(.*)", re.S)
-CODE = hashlib.sha256(b"".join(p.read_bytes() for p in sorted((ROOT / "core").glob("*.py")))).hexdigest()
+CODE = hashlib.sha256((ROOT / "core/check.py").read_bytes()).hexdigest()  # it stands alone, so nothing else can change its answer
 jobs, slicing, turned, guard, slow = {}, {}, {}, threading.Lock(), printos.check
 
 
