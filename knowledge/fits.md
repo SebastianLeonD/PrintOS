@@ -6,7 +6,8 @@ No universal values exist: printer, filament and pose change them [SNAP]. Always
 
 ## Measured gaps: one A1, 0.4 mm nozzle, generic white PLA
 Upright 8 mm pin in upright holes 10 mm deep, 0.2 mm layers, 4 walls, no hole compensation, tried by hand. One print, so use it to start and still test.
-- Press fit, stays put: 0.05 mm per side goes in only with a hard push. 0.10 starts freely, then jams.
+- Press fit, stays put: 0.05 mm per side goes in only with a hard push.
+- Snug, removable by hand: 0.10 mm per side. Tight the first times, then little force in and out, probably because the surfaces wear in. Push a new fit in and out a few times before judging it.
 - Sliding, close: 0.15 mm per side slides and scrapes all round.
 - Moving freely: 0.20 mm per side, already loose. 0.30 and more visibly wobbles.
 - Not covered: holes lying on their side, parts printed together, snap fits, other filament. Use the values below for those.
