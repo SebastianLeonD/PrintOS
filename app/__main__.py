@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,13 +24,15 @@ from app import parts
 from app.chat import Chat, kill
 from core import __main__ as printos
 
+PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/app.css": ("app.css", "text/css")}
+         "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
 class App:
     def __init__(self):
+        self.phone, self.port = None, None  # phone: who may come in over Tailscale, and by which address
         self.key, self.chats, self.version, self.news = secrets.token_urlsafe(32), {}, 1, threading.Condition(threading.RLock())
 
     def changed(self, chat=None, name=None):
@@ -53,6 +56,34 @@ class App:
                 self.chats[name] = Chat(name, self.changed)
             return self.chats[name]
 
+    def let_in(self, on):
+        """Open the app to the owner's own devices, or close it again. Tailscale carries it and says who asks."""
+        if not on:
+            if self.phone:
+                tailscale("serve", f"--https={PHONE}", "off")
+            self.phone = None
+            return
+        me = json.loads(tailscale("status", "--json"))
+        login, host = me["User"][str(me["Self"]["UserID"])]["LoginName"], me["Self"]["DNSName"].rstrip(".")
+        if not login or not host or "@" not in login:
+            raise ValueError("Tailscale does not say whose this Mac is")
+        tailscale("serve", "--bg", f"--https={PHONE}", f"http://127.0.0.1:{self.port}")
+        self.phone = dict(login=login, host=f"{host}:{PHONE}")
+
+    def set_phone(self, on):
+        self.let_in(on)
+        mark = parts.DATA / "phone"
+        mark.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        mark.touch() if on else mark.unlink(missing_ok=True)
+
+    def admits(self, headers, changes):
+        """Whether a request comes from this start's own page, or from the owner's own device over Tailscale."""
+        if headers.get("Host") == f"127.0.0.1:{self.port}":
+            return hmac.compare_digest(headers.get("X-Key", "").encode(), self.key.encode())
+        # Tailscale writes the login itself and removes one that was sent along. X-Key, even empty, can't come from another site.
+        return bool(self.phone) and headers.get("Host") == self.phone["host"] and headers.get("Tailscale-User-Login") == self.phone["login"] and (
+            "X-Key" in headers and (not changes or headers.get("Origin") == f"https://{self.phone['host']}"))
+
     def doing(self, name):
         chat = self.chats.get(name)
         return "asks" if chat and chat.waiting else "works" if chat and chat.busy else None
@@ -62,7 +93,8 @@ class App:
 
     def get(self, path, q):
         if path == "/api/parts":
-            return dict(parts=[parts.show(name) | dict(chat=self.doing(name)) for name in parts.names()], gaps=parts.gaps())
+            return dict(parts=[parts.show(name) | dict(chat=self.doing(name)) for name in parts.names()], gaps=parts.gaps(),
+                        phone=dict(can=bool(shutil.which("tailscale")), url=self.phone and f"https://{self.phone['host']}"))
         if path == "/api/busy":
             return dict(busy=self.busy())
         if path == "/api/chat":  # answers at once if something changed since `seen`, or when it does
@@ -99,6 +131,8 @@ class App:
             parts.write(name, "result", text, body.get("run"))
         elif path == "/api/away":
             parts.write(name, "away" if body.get("away") else "back", "Put away in the app" if body.get("away") else "Taken out again in the app")
+        elif path == "/api/phone":
+            self.set_phone(bool(body.get("on")))
         elif path == "/api/open":
             project = parts.folder_of(name)
             shown = parts.show(name)
@@ -112,6 +146,13 @@ class App:
             raise LookupError
         self.changed()
         return {}
+
+
+def tailscale(*words):
+    try:
+        return subprocess.run(["tailscale", *words], check=True, capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"Tailscale did not do that. {(getattr(exc, 'stderr', None) or str(exc)).strip()[-300:]}")
 
 
 def handler(app):
@@ -135,17 +176,19 @@ def handler(app):
             url = urlsplit(self.path)
             try:
                 # Another website can make a browser call this address. It can't send our header, nor pass under its own name.
-                if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+                if self.headers.get("Host") not in (f"127.0.0.1:{app.port}", app.phone and app.phone["host"]):
                     return self.reply(403, dict(error="Wrong address"))
                 if body is None and url.path in FILES:
                     name, kind = FILES[url.path]
                     return self.reply(200, (PAGE / name).read_bytes(), kind)
-                if not hmac.compare_digest(self.headers.get("X-Key", "").encode(), app.key.encode()):
-                    return self.reply(403, dict(error="This page is from an earlier start. Open PrintOS again"))
+                if not app.admits(self.headers, body is not None):
+                    return self.reply(403, dict(error="This page is from an earlier start, or not yours. Open PrintOS again"))
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
                 if body is None and url.path == "/api/model":
                     return self.reply(200, parts.model(q.get("name", ""), q.get("run", ""), int(q.get("n", 0))), "model/stl")
                 self.reply(200, app.get(url.path, q) if body is None else app.post(url.path, body))
+            except ConnectionError:
+                self.close_connection = True  # the page has gone
             except LookupError:
                 self.reply(404, dict(error="Not found"))
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
@@ -169,6 +212,14 @@ def handler(app):
     return Handler
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # a page that closed is no fault
+            super().handle_error(request, client_address)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python3 -m app", description=__doc__)
     parser.add_argument("--window", action="store_true", help="print the address instead of opening it in the browser, and end when the input closes")
@@ -187,8 +238,8 @@ def main():
                 webbrowser.open(url)
             return
     app = App()
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler(app))
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", 0), handler(app))
+    app.port = server.server_port
     url = f"http://127.0.0.1:{server.server_port}/#{app.key}"
     place.touch(mode=0o600)
     place.chmod(0o600)
@@ -197,9 +248,18 @@ def main():
     def leave(*_):
         for process in [c.process for c in app.chats.values() if c.process] + list(parts.slicing.values()):
             kill(process)
+        try:
+            app.let_in(False)
+        except ValueError:
+            pass
         place.unlink(missing_ok=True)
         os._exit(0)
     signal.signal(signal.SIGTERM, leave)
+    if (parts.DATA / "phone").exists():
+        try:
+            app.let_in(True)
+        except (ValueError, KeyError) as exc:
+            print(exc, file=sys.stderr)
     print(url, flush=True)
     if window:
         threading.Thread(target=lambda: (sys.stdin.read(), leave()), daemon=True).start()  # also when the window crashed

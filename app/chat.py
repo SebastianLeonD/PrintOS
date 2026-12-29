@@ -1,5 +1,6 @@
 """The app's own chat: the signed-in `claude` program at work in the private folder, asking the owner before it changes anything."""
 import ast
+import difflib
 import json
 import os
 import re
@@ -130,20 +131,34 @@ def own_command(given):
     return tame(build) and all(SCRIPT.fullmatch(s) and (inputs / s).resolve().parent == inputs for s in scripts)
 
 
+DOES = {"new": ("Start a new part", "Makes an empty folder for it."), "slice": ("Build, slice and check it", "Takes a minute or more. Nothing is printed."),
+        "status": ("Look whether it is ready", "Changes nothing."), "orient": ("Try it in several poses", "Slices it a few times to compare. Nothing is printed."),
+        "strength": ("Test how much it holds", "Calculates only."), "motion": ("Test the moving parts", "Calculates only."), "note": ("Write a note with this part", ""),
+        "ready": ("Put it in the folder you print from", "An older file of that name is kept in replaced/. Nothing is printed."),
+        "search": ("Look something up in the notes", "Changes nothing."), "heat": ("Estimate how warm it gets", "Calculates only."), "clip": ("Estimate whether the clip holds", "Calculates only.")}
+
+
 def plainly(tool, given):
-    """What a step does, for someone who does not read commands."""
-    path = given.get("file_path") or given.get("path") or ""
+    """What a step does, for someone who does not read commands: a title, what it means, what changes, and exactly what."""
+    given = {k: v for k, v in given.items()}
+    path = str(given.get("file_path") or given.get("path") or "")
     name = os.path.basename(path)
     if tool == "Bash":
-        return given.get("description") or "Run a command", given.get("command", "")
+        command = str(given.get("command", ""))
+        own = COMMAND.fullmatch(command.strip())
+        verb = re.findall(WORD, own[2])[3] if own else ""
+        if verb in DOES and "--help" not in command:
+            return *DOES[verb], "", command
+        return str(given.get("description") or "Run a command"), "A command on this Mac. If you do not know what it is for, say Not now and ask.", "", command
     if tool == "Edit":
-        old, new = str(given.get("old_string", "")), str(given.get("new_string", ""))
-        return f"Change {name}", path + "\n" + "\n".join(["- " + x for x in old.split("\n")] + ["+ " + x for x in new.split("\n")])
+        old, new = str(given.get("old_string", "")).split("\n"), str(given.get("new_string", "")).split("\n")
+        lines = [line for line in difflib.ndiff(old, new) if line[0] in "+-"]
+        return f"Change {name}", "", "\n".join(lines)[:4000], path
     if tool == "Write":
-        return f"Write {name}", f"{path}\n{given.get('content', '')}"
+        return f"Write {name}", "", "", f"{path}\n{given.get('content', '')}"
     if tool in ("Read", "Grep", "Glob"):
-        return f"Look at {name}" if name else "Search the folder", path or str(given.get("pattern", ""))
-    return tool, json.dumps(given, indent=1, ensure_ascii=False)
+        return f"Look at {name}" if name else "Search the folder", "Changes nothing.", "", path or str(given.get("pattern", ""))
+    return tool, "", "", json.dumps(given, indent=1, ensure_ascii=False)
 
 
 class Chat:
@@ -270,8 +285,9 @@ class Chat:
             try:
                 self.process.stdin.write(json.dumps(message) + "\n")
                 self.process.stdin.flush()
+                return True
             except (OSError, ValueError, AttributeError):
-                pass  # it has ended, which the reader notices
+                return False  # it has ended, which the reader notices
 
     def hear(self, m):
         kind, mine = m.get("type"), not m.get("parent_tool_use_id")
@@ -286,9 +302,9 @@ class Chat:
                     self.live = ""
                     self.add("ai", block["text"])
                 if block["type"] == "tool_use":
-                    title, detail = plainly(block["name"], block["input"])
+                    title, _, change, exact = plainly(block["name"], block["input"])
                     self.doing = title
-                    self.add("did", title, detail=detail[:20000])
+                    self.add("did", title, detail=(f"{exact}\n{change}" if change else exact)[:20000])
         if kind == "user" and mine:
             self.doing = "Thinking"
             self.changed()
@@ -305,18 +321,18 @@ class Chat:
         warned = request.get("decision_reason_type") == "hook"  # the folder's own guard against downloads wants the owner
         if self.free and not warned and designing(tool, given):
             return self.reply(number, given, True)
-        title, detail = plainly(tool, given)
+        title, note, change, exact = plainly(tool, given)
         with self.lock:
             if self.events and self.events[-1]["who"] == "did" and self.events[-1]["text"] == title:
                 self.events.pop()  # the question says the same
         key = uuid.uuid4().hex
         self.waiting[key] = (number, given)
-        self.add("ask", title, detail=detail, id=key, warn=str(request.get("decision_reason") or "") if warned else "",
+        self.add("ask", title, note=note, change=change, detail=exact[:20000], id=key, warn=str(request.get("decision_reason") or "") if warned else "",
                  design=designing(tool, given) and not warned)
 
     def reply(self, number, given, yes):
         answer = dict(behavior="allow", updatedInput=given) if yes else dict(behavior="deny", message="The owner said no. Do not try it another way; ask what they want")
-        self.tell(dict(type="control_response", response=dict(subtype="success", request_id=number, response=answer)))
+        return self.tell(dict(type="control_response", response=dict(subtype="success", request_id=number, response=answer)))
 
     def answer(self, key, said):
         """The owner's answer to one question. Each counts once."""
@@ -329,11 +345,11 @@ class Chat:
             if said == "design" and not event["design"]:
                 raise ValueError("That needs a yes of its own")
             number, given = self.waiting.pop(key)
-            event["answer"] = said
-            self.free = self.free or said == "design"
+            # Sent first: only what reached Claude may stand there as answered.
+            sent = said != "gone" and self.reply(number, given, said in ("yes", "design"))
+            event["answer"] = said if sent else "gone"
+            self.free = self.free or sent and said == "design"
             self.save()
-        if said != "gone":
-            self.reply(number, given, said in ("yes", "design"))
         self.changed()
 
     def stop(self):

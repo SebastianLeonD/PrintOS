@@ -1,4 +1,5 @@
-// A 3D view without libraries. Millimetres, z up. One canvas and one context, given a new scene when the page changes.
+// The plate on its cutting mat, in 3D and at true scale. No libraries. Millimetres, z up, the plate's front left corner is 0, 0.
+export const PLATE = 256;
 export function points(stl) { // the corners of a binary STL, three to a triangle
   const d = new DataView(stl), n = d.getUint32(80, true), p = new Float32Array(n * 9);
   for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) p[i * 9 + k] = d.getFloat32(84 + 50 * i + 12 + 4 * k, true);
@@ -10,24 +11,38 @@ export function box(p) {
   return { lo, hi };
 }
 
-const COMMON = 'precision highp float;uniform vec4 cam;uniform vec3 mid,look,at;uniform float shadow;';
-const VERTEX = COMMON + `attribute vec3 p,n;varying vec3 vn,vp;
-void main(){vec3 q=p+at;if(shadow>.5){q.xy+=vec2(.45,-.35)*q.z;q.z=.02;}vp=q;
+const VERTEX = `#version 300 es
+precision highp float;
+uniform vec4 cam;uniform vec4 look;uniform vec3 mid,at;uniform int kind;
+layout(location=0) in vec3 p;layout(location=1) in vec3 n;layout(location=2) in vec2 t;out vec3 vn,vp;out vec2 vt;
+void main(){vec3 q=p+at;vt=t;if(kind==3){q.xy+=vec2(.45,-.35)*q.z;q.z=.04;}vp=q;
   vec3 c=q-mid;float ca=cos(cam.x),sa=sin(cam.x),ce=cos(cam.y),se=sin(cam.y),X=ca*c.x+sa*c.y,Y=-sa*c.x+ca*c.y;
   float up=ce*c.z+se*Y,w=1.+(ce*Y-se*c.z)/look.x,ny=-sa*n.x+ca*n.y;
   vn=vec3(ca*n.x+sa*n.y,ce*n.z+se*ny,-(ce*ny-se*n.z));
-  gl_Position=vec4(X*cam.z/look.y,up*cam.z+cam.w*w,1.909*w-1.4545,w);}`; // depth goes with 1/w, or large and small triangles disagree
-const FRAGMENT = `precision highp float;varying vec3 vn,vp;uniform float kind,alpha;uniform vec4 box;
+  gl_Position=vec4(X*cam.z/cam.w+look.y*w,up*cam.z+look.z*w,1.1429*w-.857,w);}`;
+const FRAGMENT = `#version 300 es
+precision highp float;precision highp int;
+in vec3 vn,vp;in vec2 vt;uniform int kind;uniform float alpha,cut;uniform sampler2D ink;out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-void main(){vec2 e=min(vp.xy-box.xy,box.zw-vp.xy);
-  if(kind>1.5){if(min(e.x,e.y)<0.)discard;gl_FragColor=vec4(.53,.45,.28,1.);return;}
-  if(kind>.5){float s=h(floor(vp.xy*2.2))*.6+h(floor(vp.xy*1.1))*.4;vec3 c=mix(vec3(.80,.70,.47),vec3(.50,.41,.22),s*.3);
-    if(min(e.x,e.y)<2.2)c=mix(c,vec3(.50,.41,.22),.55);gl_FragColor=vec4(c,1.);return;}
+float block(vec2 p,vec2 a,vec2 b,float r){vec2 c=(a+b)*.5,s=(b-a)*.5-r,d=abs(p-c)-s;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
+float sheet(vec2 p){return min(block(p,vec2(0.),vec2(256.),7.),min(block(p,vec2(34.,-13.),vec2(84.,20.),6.),block(p,vec2(172.,-13.),vec2(222.,20.),6.)));} // with the two grips in front
+float line(vec2 p,float every,float wide){vec2 g=abs(fract(p/every-.5)-.5)*every,f=fwidth(p);vec2 l=1.-smoothstep(vec2(wide),vec2(wide)+f*1.2,g);return max(l.x,l.y)*(1.-smoothstep(.12,.4,max(f.x,f.y)/every));}
+const vec3 MAT=vec3(.169,.380,.322);
+void main(){
+  if(kind==1){float far=1.-smoothstep(150.,420.,length(vp.xy-128.)),l=max(line(vp.xy,10.,.12)*.35,line(vp.xy,50.,.3)*.75);
+    vec3 c=mix(MAT,vec3(.44,.65,.57),l*far);float s=smoothstep(7.,-3.,sheet(vp.xy-vec2(4.,-5.)));o=vec4(c*(1.-.38*s),1.);return;}
+  if(kind==2){float d=sheet(vp.xy);if(d>0.)discard;float s=h(floor(vp.xy*2.2))*.6+h(floor(vp.xy*1.1))*.4;
+    vec3 c=mix(vec3(.82,.71,.47),vec3(.60,.49,.27),s*.34);c+=.05*(vp.y/256.-.5);if(d>-1.4)c*=.80;o=vec4(c,1.);return;}
+  if(kind==3){if(vp.z>cut+99.)discard;o=vec4(.05,.12,.08,.34*alpha);return;}
+  if(kind==4){o=texture(ink,vt)*alpha;return;}
+  if(vp.z>cut)discard;
+  if(!gl_FrontFacing){o=vec4(.86,.63,.36,alpha);return;} // where it is cut open you look at the inside, as at a half finished print
   vec3 n=normalize(vn);float a=max(0.,dot(n,normalize(vec3(-.45,.75,.55)))),b=max(0.,dot(n,normalize(vec3(.7,.1,.5))));
-  gl_FragColor=vec4(mix(vec3(.45,.5,.58),vec3(.94,.94,.92),clamp(.18+.72*a+.28*b,0.,1.)),alpha);}`;
+  float f=fwidth(vp.z)/.2,layer=(1.-smoothstep(.2,.55,f))*(.5+.5*cos(vp.z*31.4159))*step(.02,f); // real 0.2 mm layers, seen when you come close
+  o=vec4(mix(vec3(.42,.53,.51),vec3(.965,.96,.935),clamp(.16+.74*a+.28*b,0.,1.))*(1.-.09*layer),alpha);}`;
 
 export function View(canvas) {
-  const gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false });
+  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true });
   if (!gl) return null;
   const program = gl.createProgram();
   for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -35,9 +50,13 @@ export function View(canvas) {
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(s));
     gl.attachShader(program, s);
   }
-  gl.bindAttribLocation(program, 0, 'p'); gl.bindAttribLocation(program, 1, 'n'); gl.linkProgram(program); gl.useProgram(program);
-  const at = Object.fromEntries(['cam', 'mid', 'look', 'at', 'shadow', 'kind', 'alpha', 'box'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  gl.linkProgram(program); gl.useProgram(program);
+  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
   const buffer = (a) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; };
+  const flat = (x0, y0, x1, y1, z) => buffer(new Float32Array([x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z]));
+  const mat = { p: flat(-1600, -1600, 1900, 1900, -2), count: 6 }, sheet = { p: flat(-1, -14, PLATE + 1, PLATE + 1, 0), count: 6 };
+  const corners = buffer(new Float32Array([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0]));
   const kept = new Map(); // points -> buffers, so turning back to a page costs nothing
   function load(p) {
     if (kept.has(p)) return kept.get(p);
@@ -50,60 +69,90 @@ export function View(canvas) {
     kept.set(p, { p: buffer(p), n: buffer(n), count: p.length / 3 });
     return kept.get(p);
   }
-  let scene = null, W = 1, H = 1, plate = null;
-  const cam = { az: 0, el: 0, zoom: 1, moved: 0 };
-  const scale = () => cam.zoom * Math.min(1, W / H * .98) / scene.radius * scene.fit;
+
+  const cam = { az: -.38, el: .86, zoom: 1, moved: 0, mid: [128, 122, 0], radius: 168 }, out = { cam, cut: 1, growing: false, inset: { bottom: 0 } };
+  const calm = matchMedia('(prefers-reduced-motion:reduce)');
+  let scene = { bodies: [], decals: [], high: 1 }, W = 1, H = 1, k = 1, oy = 0, move = null, asked = 0;
+  const see = (b) => b.seen ?? 0;
   function project(p) {
-    const c = p.map((v, i) => v - scene.mid[i]), ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
-    const X = ca * c[0] + sa * c[1], Y = -sa * c[0] + ca * c[1], w = 1 + (ce * Y - se * c[2]) / (3.4 * scene.radius), k = scale();
-    return [(X * k / (W / H) / w + 1) / 2 * W, (1 - (ce * c[2] + se * Y) * k / w - scene.rise) / 2 * H];
+    const c = p.map((v, i) => v - cam.mid[i]), ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+    const X = ca * c[0] + sa * c[1], Y = -sa * c[0] + ca * c[1], w = 1 + (ce * Y - se * c[2]) / (3.4 * cam.radius);
+    return [(X * k / (W / H) / w + 1) / 2 * W, (1 - (ce * c[2] + se * Y) * k / w - oy) / 2 * H];
   }
-  function draw() {
+  const draw = () => { asked ||= requestAnimationFrame(paint); };
+  function paint(now) {
+    asked = 0;
+    if (move) {
+      const t = calm.matches ? 1 : Math.min(1, (now - (move.began ??= now)) / 520), e = 1 - (1 - t) ** 3, mix = (a, b) => a + (b - a) * e;
+      cam.mid = move.from.mid.map((v, i) => mix(v, move.to.mid[i])); cam.radius = Math.exp(mix(Math.log(move.from.radius), Math.log(move.to.radius)));
+      for (const n of ['az', 'el', 'zoom']) if (n in move.to) cam[n] = mix(move.from[n], move.to[n]);
+      for (const b of move.fade) b.seen = mix(b.was, b.show);
+      if (t === 1) { move = null; scene.bodies = scene.bodies.filter((b) => b.show); scene.decals = scene.decals.filter((d) => d.show); } else draw();
+    }
+    const grow = out.growing && !calm.matches ? now / 3200 % 1 : out.cut;
+    if (out.growing && !calm.matches) draw();
     const r = canvas.getBoundingClientRect(), q = Math.min(2, devicePixelRatio || 1);
     W = r.width || 1; H = r.height || 1;
     if (canvas.width !== Math.round(W * q)) canvas.width = Math.round(W * q);
     if (canvas.height !== Math.round(H * q)) canvas.height = Math.round(H * q);
-    gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
-    if (!scene) return;
-    gl.uniform4f(at.cam, cam.az, cam.el, scale(), scene.rise); gl.uniform3f(at.look, 3.4 * scene.radius, W / H, 0); gl.uniform3f(at.mid, ...scene.mid); gl.uniform4f(at.box, ...scene.plate);
-    const go = (m, where, kind, alpha = 1) => {
+    const free = Math.max(80, H - out.inset.bottom);
+    k = cam.zoom * Math.min(free * 1.12, W * .96) / H / cam.radius; oy = out.inset.bottom / H;
+    gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(.169, .380, .322, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+    gl.uniform4f(at.cam, cam.az, cam.el, k, W / H); gl.uniform4f(at.look, 3.4 * cam.radius, 0, oy, 0); gl.uniform3f(at.mid, ...cam.mid);
+    const go = (m, where, kind, alpha = 1, cut = 1e6) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, m.p); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       if (m.n) { gl.bindBuffer(gl.ARRAY_BUFFER, m.n); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(1);
-      gl.uniform3f(at.at, ...where); gl.uniform1f(at.kind, kind); gl.uniform1f(at.shadow, kind > 1.5 ? 1 : 0); gl.uniform1f(at.alpha, alpha); gl.drawArrays(gl.TRIANGLES, 0, m.count);
+      if (m.t) { gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(2);
+      gl.uniform3f(at.at, ...where); gl.uniform1i(at.kind, kind); gl.uniform1f(at.alpha, alpha); gl.uniform1f(at.cut, cut); gl.drawArrays(gl.TRIANGLES, 0, m.count);
     };
-    gl.depthMask(false); go(plate, [0, 0, 0], 1);
-    for (const b of scene.bodies) if (!b.ghost) go(load(b.points), b.at, 2);
-    gl.depthMask(true);
-    for (const b of scene.bodies) if (!b.ghost) go(load(b.points), b.at, 0);
-    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE); gl.depthFunc(gl.LEQUAL);
-    for (const b of scene.bodies) if (b.ghost) { // nearest faces only, so the inside does not shine through
-      gl.colorMask(false, false, false, false); go(load(b.points), b.at, 0); gl.colorMask(true, true, true, true); go(load(b.points), b.at, 0, .55);
+    gl.disable(gl.DEPTH_TEST); go(mat, [0, 0, 0], 1); go(sheet, [0, 0, 0], 2);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    for (const d of scene.decals) { gl.bindTexture(gl.TEXTURE_2D, d.texture); go(d, [0, 0, 0], 4, see(d)); }
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); // each spot is darkened once
+    for (const b of scene.bodies) if (see(b) > .02) go(load(b.points), b.at, 3, see(b) * (b.ghost ? .45 : 1) * grow);
+    gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    for (const b of scene.bodies) {
+      const alpha = see(b) * (b.ghost ? .5 : 1), m = load(b.points), cut = grow < 1 && b.cuts ? grow * scene.high : 1e6;
+      if (alpha < .02) continue;
+      if (alpha > .98) { go(m, b.at, 0, 1, cut); continue; }
+      gl.colorMask(false, false, false, false); go(m, b.at, 0, 1, cut); gl.colorMask(true, true, true, true); // nearest faces only, so the inside does not shine through
+      gl.enable(gl.BLEND); go(m, b.at, 0, alpha, cut); gl.disable(gl.BLEND);
     }
-    gl.disable(gl.BLEND);
     scene.onframe?.(project);
   }
-  // bodies: [{points, at: [x, y, z], ghost}]; plate: [x0, y0, x1, y1]
+  // bodies: [{id, points, at, ghost, cuts}]; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
   function set(next) {
-    const [x0, y0, x1, y1] = next.plate;
-    if (plate) gl.deleteBuffer(plate.p);
-    plate = { p: buffer(new Float32Array([x0, y0, 0, x1, y0, 0, x1, y1, 0, x0, y0, 0, x1, y1, 0, x0, y1, 0])), count: 6 };
-    const used = new Set(next.bodies.map((b) => b.points));
+    const old = new Map([...scene.bodies, ...scene.decals].map((b) => [b.id, b])), fade = [];
+    const keep = (b) => { const was = old.get(b.id); old.delete(b.id); const it = { ...b, was: was ? see(was) : 0, seen: was ? see(was) : 0, show: 1 }; fade.push(it); return it; };
+    const bodies = next.bodies.map(keep), decals = next.decals.map((d) => {
+      const it = keep(d), texture = it.texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, d.picture); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      return Object.assign(it, { p: flat(d.x, d.y, d.x + d.w, d.y + d.h, .02), t: true, count: 6 });
+    });
+    for (const d of scene.decals) if (!old.has(d.id)) { gl.deleteTexture(d.texture); gl.deleteBuffer(d.p); }
+    for (const b of old.values()) { b.was = see(b); b.show = 0; fade.push(b); (b.texture ? decals : bodies).push(b); }
+    const used = new Set(bodies.map((b) => b.points));
     for (const [p, m] of kept) if (!used.has(p) && kept.size > 30) { gl.deleteBuffer(m.p); gl.deleteBuffer(m.n); kept.delete(p); }
-    const again = scene?.id === next.id;
-    scene = { fit: 1.04, rise: .06, ...next, mid: [(x0 + x1) / 2, (y0 + y1) / 2, next.high * .35], radius: Math.hypot(x1 - x0, y1 - y0) / 2 };
-    if (!again) Object.assign(cam, { az: -.42, el: .8, zoom: 1 });
+    const same = scene.id === next.id, first = !scene.id;
+    scene = { ...next, bodies, decals };
+    const to = { mid: next.mid, radius: next.radius, ...(same ? {} : { az: next.az ?? -.38, el: next.el ?? .86, zoom: 1 }) };
+    move = { from: { ...cam }, to, fade };
+    if (first) for (const n in to) { move.from[n] = to[n]; }
     draw();
   }
   const fingers = new Map(); let from = null, pinch = 0;
-  const zoom = (by) => { cam.zoom = Math.min(8, Math.max(.4, cam.zoom * by)); draw(); };
-  const turn = (az, el) => { cam.az = az; cam.el = Math.min(1.55, Math.max(-.3, el)); draw(); };
+  const free = () => { if (move) for (const n of ['az', 'el', 'zoom']) delete move.to[n]; };
+  const zoom = (by) => { free(); cam.zoom = Math.min(10, Math.max(.4, cam.zoom * by)); draw(); };
+  const turn = (az, el) => { free(); cam.az = az; cam.el = Math.min(1.55, Math.max(.05, el)); draw(); };
   canvas.onpointerdown = (e) => { fingers.set(e.pointerId, [e.clientX, e.clientY]); canvas.setPointerCapture(e.pointerId); from = [e.clientX, e.clientY, cam.az, cam.el]; if (fingers.size === 1) cam.moved = 0; };
   canvas.onpointermove = (e) => {
     if (!fingers.has(e.pointerId)) return;
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (fingers.size > 1) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); cam.moved = 99; if (pinch) zoom(d / pinch); pinch = d; return; }
     const dx = e.clientX - from[0], dy = e.clientY - from[1];
-    cam.moved = Math.max(cam.moved, Math.abs(dx) + Math.abs(dy)); turn(from[2] - dx * .008, from[3] + dy * .008);
+    cam.moved = Math.max(cam.moved, Math.abs(dx) + Math.abs(dy)); if (cam.moved > 4) turn(from[2] - dx * .008, from[3] + dy * .008);
   };
   canvas.onpointerup = canvas.onpointercancel = (e) => { fingers.delete(e.pointerId); pinch = 0; const left = [...fingers.values()][0]; from = left && [...left, cam.az, cam.el]; };
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * .0015)); }, { passive: false });
@@ -113,5 +162,5 @@ export function View(canvas) {
   };
   new ResizeObserver(draw).observe(canvas);
   canvas.addEventListener('webglcontextlost', () => location.reload());
-  return { set, project, cam };
+  return Object.assign(out, { set, project, draw });
 }

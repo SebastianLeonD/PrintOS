@@ -7,7 +7,7 @@ app="$tmp/PrintOS.app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 xml() { sed 's/&/\&amp;/g; s/</\&lt;/g' <<< "$1"; }
 for s in 16 32 128 256 512; do sips -z $s $s app/page/icon.png --out "$tmp/icon.iconset/icon_${s}x$s.png" >/dev/null; done
 iconutil -c icns "$tmp/icon.iconset" -o "$app/Contents/Resources/icon.icns"
-python="$(command -v python3)"; path="$(dirname "$python")"; for t in claude cad uv node; do p="$(command -v $t || true)"; [ -z "$p" ] || path="$path:$(dirname "$p")"; done
+python="$(command -v python3)"; path="$(dirname "$python")"; for t in claude cad uv node tailscale; do p="$(command -v $t || true)"; [ -z "$p" ] || path="$path:$(dirname "$p")"; done
 cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

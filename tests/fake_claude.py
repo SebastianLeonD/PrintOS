@@ -14,6 +14,7 @@ def ask(n, tool, given, **more):
     while True:
         m = json.loads(sys.stdin.readline())
         if m["type"] == "control_response":
+            assert m["response"]["request_id"] == f"q{n}"
             return m["response"]["response"]["behavior"]
 
 

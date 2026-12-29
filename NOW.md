@@ -3,7 +3,7 @@
 ## Running
 Projects, rebuild, slicing, checks, pose comparison, handover, records and search work on a Mac with Bambu Studio 2.9.2 and the A1 profile. The Bambu MCP server reads and changes saved projects.
 
-The app (`python3 -m app`, or the Mac window from `tools/window.sh`) shows every part on the plate and has a chat that works on them. Tried with a real part from sentence to slice on 2026-12-29.
+The app (`python3 -m app`, or the Mac window from `tools/window.sh`) shows every part on the plate and has a chat that works on them. Tried with a real part from sentence to slice on 2026-12-29. The phone version (`phone/`) is written but has not run on a phone yet.
 
 ## Never without the owner's yes
 Start a print, install software, publish private designs, copy in code whose license does not fit MIT.

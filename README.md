@@ -38,6 +38,7 @@ There is also an app: every part in 3D on the plate, whether it can be printed, 
 python3 -m app                       # in the browser
 tools/window.sh ~/Applications       # or build a Mac window for it, needs Apple's command line tools
 ```
+With [Tailscale](https://tailscale.com) on both, "On your phone" in the app opens it to your own devices. For Expo Go: `(cd phone && npm install)` once, then `tools/phone.sh`.
 
 By hand:
 ```sh

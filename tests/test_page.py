@@ -47,7 +47,7 @@ class Opened(test_app.Served):
         tags = re.findall(r'<button class="tag (\w+)[^>]*>(.*?)<small>(.*?)</small>', page)
         self.assertEqual(sorted(tags), [("broken", "A&lt;b&gt;bold", "Can't be read"), ("empty", "One", "Nothing sliced yet")])
         self.assertIn("Put away", page)
-        self.assertIn("Needs you", page)
+        self.assertIn("2 parts need you", page)
         self.assertNotIn('role="alert"', page)
 
     def test_without_the_key_it_shows_nothing(self):

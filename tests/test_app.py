@@ -8,12 +8,11 @@ import tempfile
 import threading
 import time
 import unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from app import chat, parts
-from app.__main__ import App, handler
+from app.__main__ import App, Server, handler
 from core import __main__ as printos
 
 FAKE = Path(__file__).with_name("fake_claude.py")
@@ -136,8 +135,8 @@ class Served(Folder):
     def setUp(self):
         super().setUp()
         self.app = App()
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler(self.app))
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", 0), handler(self.app))
+        self.app.port = self.server.server_port
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -174,6 +173,28 @@ class Page(Served):
         self.assertEqual(self.ask("GET", "/api/parts")[0], 200)
         self.assertNotIn(self.app.key.encode(), b"".join(self.ask("GET", p, X_Key="")[1] for p in ("/", "/app.js", "/view.js", "/app.css")))
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
+
+    def test_the_phone_comes_in_only_as_the_owner(self):
+        mine = dict(Host="mac.tail.ts.net:8871", Tailscale_User_Login="me@x.org", X_Key="", Origin="https://mac.tail.ts.net:8871")
+        said = json.dumps(dict(User={"7": dict(LoginName="me@x.org")}, Self=dict(UserID=7, DNSName="mac.tail.ts.net.")))
+        look, change = (lambda **h: self.ask("GET", "/api/parts", **mine | h)[0]), (lambda **h: self.ask("POST", "/api/result", dict(name="one", text=""), **mine | h)[0])
+        self.assertEqual((look(), change()), (403, 403))  # off until the owner turns it on
+        with mock.patch("app.__main__.tailscale", return_value=said) as run:
+            self.assertEqual(self.ask("POST", "/api/phone", dict(on=True))[0], 200)
+            run.assert_called_with("serve", "--bg", "--https=8871", f"http://127.0.0.1:{self.app.port}")
+            self.assertTrue((parts.DATA / "phone").exists())
+            self.assertEqual((look(), change()), (200, 400))
+            self.assertEqual(self.ask("GET", "/", Host="mac.tail.ts.net:8871")[0], 200)
+            for h in (dict(Tailscale_User_Login="you@x.org"), dict(Tailscale_User_Login=""), dict(Host="mac.tail.ts.net"), dict(Host="evil.example:8871")):
+                self.assertEqual((look(**h), change(**h)), (403, 403), h)
+            for origin in ("https://evil.example", "", "null", "http://mac.tail.ts.net:8871"):
+                self.assertEqual(change(Origin=origin), 403, origin)
+            self.assertEqual(look(Host=f"127.0.0.1:{self.app.port}"), 403)  # being the owner there does not replace the key here
+            self.assertEqual(self.ask("GET", "/api/parts")[1]["phone"]["url"], "https://mac.tail.ts.net:8871")
+            self.ask("POST", "/api/phone", dict(on=False))
+            run.assert_called_with("serve", "--https=8871", "off")
+        self.assertEqual((look(), change()), (403, 403))
+        self.assertFalse((parts.DATA / "phone").exists())
 
     def test_names_lead_nowhere_else(self):
         (self.home / "secret").mkdir()
@@ -273,6 +294,21 @@ class Page(Served):
         for event in (first, second):
             self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="yes"))
         self.assertEqual(self.talk("one")["events"][-1]["text"], "w2 allow")
+
+    def test_an_answer_that_did_not_arrive_does_not_count(self):
+        c = self.app.chat("one")
+        c.process = mock.Mock()
+        c.process.stdin.write.side_effect = BrokenPipeError
+        c.asked("q", dict(subtype="can_use_tool", tool_name="Write", input=dict(file_path=str(self.one / "inputs/make.py"), content="")))
+        c.answer(c.events[-1]["id"], "design")
+        self.assertEqual((c.events[-1]["answer"], c.free), ("gone", False))
+
+    def test_questions_speak_plainly(self):
+        self.assertEqual(chat.plainly("Bash", dict(command=f'cd "{parts.ROOT}" && python3 -m core ready {self.one} /x/01.3mf', description="x"))[0], "Put it in the folder you print from")
+        for command in ("brew install x", f'cd "{parts.ROOT}" && python3 -m core ready a b; brew install x'):  # never dressed up as something harmless
+            self.assertEqual(chat.plainly("Bash", dict(command=command))[0], "Run a command")
+        title, _, change, path = chat.plainly("Edit", dict(file_path="/a/b.py", old_string="w = 1\nh = 2", new_string="w = 3\nh = 2"))
+        self.assertEqual((title, change, path), ("Change b.py", "- w = 1\n+ w = 3", "/a/b.py"))
 
     def test_what_went_wrong_is_said(self):
         for text, said in (("die", "no sign-in"), ("limit", "You've hit your limit")):
@@ -467,7 +503,9 @@ class Page(Served):
         found = " ".join(parts.gaps())
         for word in ("0.05 mm per side", "0.15 mm per side slides", "8 mm barrel"):
             self.assertIn(word, found)
+        self.assertIn("then stays at any angle", found)
         self.assertNotIn("](", found)
+        self.assertNotIn("[", found)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
 - `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models and splits them into bodies. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
 - `app/`: the app, `python3 -m app`. `parts.py` reads the records for the page, `chat.py` runs `claude` and decides what needs a yes, `__main__.py` is the server, `page/` the page (`view.js` is the 3D view), `window/PrintOS.swift` the Mac window, built by `tools/window.sh FOLDER`.
+- `phone/`: the same page in Expo Go, started by `tools/phone.sh`. It holds no logic of its own.
+- `DESIGN.md`: why the app looks as it does.
 - `graphify-out/`: optional map of how notes, skills and code connect, redrawn by Graphify on every commit, never published.
 - `profiles/`: printer, process, filament, plate and colour, by Bambu Studio preset name.
 - `skills/fit/printed_joints.py`: hinges and clips that were printed and worked, to copy into a project, so that its record holds the exact shape. Only printed sizes; a part goes in after it has worked for real.
@@ -34,16 +36,17 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## The app
 - **Only this computer, only with the key.** The server takes a free port on 127.0.0.1 and makes a new key at each start. The page gets it after the # in the address, keeps it for its tab and sends it as a header. No cookie: those go to every port of this computer.
+- **The phone comes in over Tailscale,** only after the owner turns it on, and only with the login of the Mac's own Tailscale account, which Tailscale writes and nobody can send along. Changes also need the right Origin. The server itself still listens on 127.0.0.1 only.
 - **The app adds no truth of its own.** States, sizes and tests come from the same records as `PROJECT.md`. Its own data is in `~/.printos/app`: chats, and the answers of `check`, kept by the file's contents because a check takes seconds.
 - **A result counts for another version only if the models, settings and profile are the same.**
 - **The chat is the owner's own `claude`** in the private folder, in its manual mode, so its rules, sign-in and hooks hold. API keys are taken out of its environment. Work in the background is off: a slice would outlive its answer.
 - **"Let it design"** (`designing` in `chat.py`) lists what is allowed; everything else asks. Python itself reads the script as it would be after the edit, and only modules for drawing pass: a list of forbidden words let 30 tricks through. It is a guard against accidents: a design script is code and can do what the owner can. The CAD tool runs in a server of its own, so a sandbox around the script would not hold it.
 - **One app for one computer** (a lock): two would write over each other's chats. A second start opens the first.
 - **The window owns the server.** It ends when its input closes, so also after a crash. No login item.
-- **The page has no library:** one scene, flat shading and picking by box is all it needs.
+- **The page has no library:** one scene, flat shading and picking by box is all it needs. WebGL 2.
 
 ## Known limits
-- The app needs a Mac or Linux for the lock, Claude Code for the chat, and has no way in for a phone. Pictures can't be added to a chat yet.
+- The app needs a Mac or Linux for the lock, Claude Code for the chat. The phone reaches it only while it runs on the Mac. Pictures can't be added to a chat yet.
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
 - `motion` accepts a part only if a body in the STL has its shape: every corner of the mesh within 0.005 mm of the drawn surface, every drawn corner in the mesh, each triangle on one drawn face, flats at most 0.2 mm off a curve. So a flat under 0.2 mm on a round printed part passes, with a remark. A same shape whose edges are split differently, a bare ring that was moved, and bodies that touch in the STL are refused. It does not count parts, nor notice that bodies overlap in the STL.
 - `ready` cannot know that a part carries weight or snaps, so it only says which tests were never run. One trivial size satisfies it.

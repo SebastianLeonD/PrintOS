@@ -181,5 +181,6 @@ def gaps():
     found = []
     for file, heading in (("fits.md", "Measured gaps"), ("joints.md", "Hinges")):
         text = re.search(rf"## {heading}.*?\n(.*?)(?=\n## |\Z)", (ROOT / "knowledge" / file).read_text(encoding="utf8"), re.S)
-        found += [re.sub(r"\[[^]]*\](\([^)]*\))?", "", line[2:]).strip() for line in (text[1].splitlines() if text else []) if line.startswith("- ")]
+        points = [" ".join(p.split()) for p in re.split(r"(?m)^- ", text[1])[1:]] if text else []
+        found += [p for p in points if "](" not in p and (file == "fits.md" or p.startswith("Measured"))]  # the rest is from books
     return found

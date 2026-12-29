@@ -8,3 +8,5 @@ __pycache__/
 *.gcode
 local/
 graphify-out/
+node_modules/
+.expo/

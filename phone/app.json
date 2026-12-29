@@ -1,0 +1,1 @@
+{ "expo": { "name": "PrintOS", "slug": "printos", "version": "1.0.0", "platforms": ["ios", "android"], "orientation": "default", "userInterfaceStyle": "light", "backgroundColor": "#2b6152" } }
