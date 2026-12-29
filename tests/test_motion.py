@@ -209,7 +209,8 @@ class Command(test_project.Workbench):
         def slow_run(command, **more):
             ran = real(command, **more)
             if command[0] == "cad" and not done:
-                done.append(self.motion("hinge.py", "loose", result=answer(pair())))  # a second command, before this one reads its answer
+                done.append(1)
+                self.motion("hinge.py", "loose", result=answer(pair()))  # a second command, before this one reads its answer
             return ran
         with mock.patch.object(motion.subprocess, "run", slow_run):
             said = self.motion("hinge.py", "tight", ok=False, result=answer(pair(0, 0, [[34, 46]], [[33, 47]], 31.4)))

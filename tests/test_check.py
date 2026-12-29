@@ -281,7 +281,7 @@ class File(unittest.TestCase):
         for corners in ([a, b, c], [b, c, a], [c, a, b], [b, a, c]):
             pieces = list(surface([("sliver", corners)]))
             self.assertAlmostEqual(sum(p[1] for p in pieces), 10, places=6)
-            self.assertAlmostEqual(sum(p[1] for p in pieces if p[2][2] > 10), 2.5, delta=0.1)
+            self.assertAlmostEqual(sum(p[1] for p in pieces if p[2][2] > 10), 2.5, delta=0.5)  # rows are 1 mm apart
 
     def test_harmless_edges_do_not_add_up_but_a_missing_wall_counts(self):
         # Nothing at all is printed here, so every face is bare.
