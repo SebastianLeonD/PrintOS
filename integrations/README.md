@@ -14,6 +14,17 @@ For printer status, create `~/.config/bambu-mcp/printer.json`, then run `chmod 6
 
 The server refuses to send the access code unless the printer's certificate is signed by that CA and names that serial.
 
+## Studio
+[Studio](https://github.com/amywork777/studio) (MIT, tested with 0.1.23 on macOS) is an app around text-to-cad: chat with an AI, and change the same design script by hand. It needs no setup in PrintOS.
+
+- In Studio, import the project's own folder, `Projects/NAME`. Edit the script in `inputs/`, never the copies in `runs/`. Then `slice` as always.
+- Studio keeps its own `project.json` in `~/studio-projects`, so it does not touch the one from PrintOS.
+- The AI inside Studio reads the instruction files in the folder and above it, not your personal ones. Put an `AGENTS.md` above your projects that sends it to PrintOS's `AGENTS.md`, and a `CLAUDE.md` with the line `@AGENTS.md`. For Codex both must be inside the same git repository as the project.
+- Where Studio is installed, PrintOS builds with Studio's `cad` and starts its server if needed. The released `cad` cannot build sketches drawn in Studio. `python3 -m core cad ...` runs the right one by hand.
+- text-to-cad already has an MCP server, `cad mcp`. It shows a model and reads what you selected in it. Building, checking and slicing are commands, so PrintOS has no second server.
+
+To keep designs on your computer: turn off Settings > About > Share usage data (counts only, no designs), do not sign in to GitHub there, and do not use Back up. What you type to the AI, and the files it reads, still go to that AI's company. A script that asks for extra packages can download them when Studio itself runs it.
+
 ## Recommended, installed separately
 | Project | For | License | Why it is not copied here |
 |---|---|---|---|

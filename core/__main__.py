@@ -136,6 +136,25 @@ def handed_over(project):
     return run, answered
 
 
+def choose_cad():
+    """Make `cad` mean Studio's where Studio is installed. Only that one can build the sketches people draw there by hand."""
+    home = Path.home() / ".text-to-cad-studio"
+    if os.environ.get("CAD_LAUNCHER_DIR") or not (home / "bin/cad").is_file():  # Studio sets that one for the AI inside it
+        return
+    # As in Studio's own studioEngine.ts. Without these its cad meets the other cad's server, and refuses to work with it.
+    studio = dict(CAD_STATE_DIR=f"{home}/cad/state", CAD_CACHE_DIR=f"{home}/cad/cache", CAD_ENGINE_DIR=f"{home}/cad/engine",
+                  CAD_ENGINE_PORT="3345", CAD_LAUNCHER_DIR=f"{home}/bin", CAD_UPDATE_CHECK="0", CAD_TELEMETRY="0",
+                  CAD_STUDIO_ENGINE="1", PATH=f"{home}/bin{os.pathsep}{os.environ.get('PATH', '')}")
+    try:
+        # Does nothing where Studio's server runs already. Offline, because any design script could download packages.
+        subprocess.run([home / "bin/cad", "server", "start"], env=os.environ | studio | {"UV_OFFLINE": "1"},
+                       capture_output=True, text=True, timeout=120, check=True)
+        os.environ.update(studio)
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Studio's cad did not start, so the other cad is used. It cannot build sketches drawn in Studio. {exc}\n"
+              + (getattr(exc, "stderr", None) or "")[-300:], file=sys.stderr)
+
+
 def build(project, config, folder):
     """Copy the inputs, rebuild the models from source, and return them turned the chosen way."""
     source = folder / "source"
@@ -149,6 +168,8 @@ def build(project, config, folder):
         if config["build"]:
             model.unlink(missing_ok=True)  # so an old export can never stand in for a failed build
     if config["build"]:
+        if config["build"][0] == "cad":
+            choose_cad()
         with (folder / "build.log").open("wb") as out:
             code = subprocess.run(config["build"], cwd=source, stdout=out, stderr=subprocess.STDOUT,
                                   timeout=1800).returncode
@@ -385,6 +406,7 @@ def test_strength(project, config, step, study, limits):
         limits = strength.PLA
     if len(limits) != 2 or not all(0 < v < math.inf for v in limits):
         raise ValueError("--limits needs two strengths in MPa: along the layers, then across them, such as 37,16")
+    choose_cad()
     if not shutil.which("cad"):
         raise ValueError("This needs text-to-cad. With the owner's yes: uv tool install cad==0.11.30, then cad telemetry off")
     source = (folder / "source").resolve()
@@ -540,6 +562,9 @@ def arguments(argv):
     sub.add_argument("--catch", required=True, type=float, metavar="DEGREES", help="slope of the catch face, 90 if square")
     sub.add_argument("--arms", required=True, type=int, help="how many hooks bend at once")
     sub.add_argument("--layers", required=True, choices=clip.TAKES, help="along: beam printed lying down. across: standing up")
+    # It has no option letters of its own, so that --version and the like reach cad.
+    commands.add_parser("cad", help="run cad, the one from Studio where Studio is installed",
+                        prefix_chars="+").add_argument("words", nargs=argparse.REMAINDER)
     add("search", "answer a question from the notes, skills and past projects", project=False).add_argument("words", nargs="+")
     return parser.parse_args(argv)
 
@@ -548,6 +573,9 @@ def main(argv=None):
     args = arguments(argv)
     if args.command == "search":
         return search(args.words)
+    if args.command == "cad":
+        choose_cad()
+        raise SystemExit(subprocess.run(["cad", *args.words]).returncode)
     if args.command == "heat":
         return heat.answer(args)
     if args.command == "clip":
@@ -578,6 +606,7 @@ def main(argv=None):
             folder, stale, _ = status(project, config)
             if stale:
                 raise ValueError("\n".join(stale))
+            choose_cad()
             said, clear = motion.test(folder, args.script, args.model, args.gap)
             log(project, kind="motion", run=folder.name, text=said)
             if not clear:
