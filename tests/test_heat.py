@@ -93,11 +93,31 @@ class Command(unittest.TestCase):
         self.assertIn("TOO HOT", run("PLA", "--watts", "0.1", "--room", "60", *self.box))
         self.assertIn("TOO HOT", run("PLA", "--watts", "0.5", "--room", "25", "--wall", "2", "--plate", "60,60", "--touch", "20"))
 
+    def test_whole_command_by_hand(self):
+        # 104 mm cube, 2 mm walls: outside 0.064896 m2, inside 0.06, between 0.0624, and 5/6 of each with a face blocked.
+        # Best: 20 + 1/(20 x 0.064896) + 0.002/(0.21 x 0.0624) = 20.92, the wall and not the air inside (21.76).
+        # Worst: 30 + 2/(5.9 x 0.05408) + 2 x 0.002/(0.1 x 0.052) + 2/(5.9 x 0.05) = 43.8, the air inside.
+        said = run("PLA", "--watts", "1,2", "--room", "20,30", "--wall", "2", "--box", "104,104,104")
+        self.assertIn("between 20 and 44 C", said)
+        self.assertIn("vents", said)
+        # The spot fills the plate: 1 W over 0.007854 m2 is 127.3 W/m2. Best: both sides, 20 + 127.3/40 = 23.2.
+        # Worst: one side, 20 + 127.3/5.9 + 127.3 x 0.002/0.1 = 44.1.
+        said = run("PLA", "--watts", "1", "--room", "20", "--wall", "2", "--plate", "100,100", "--touch", "100")
+        self.assertIn("between 23 and 45 C", said)
+        self.assertIn("not in the middle", said)
+
+    def test_leaving_out_an_input_is_refused(self):
+        whole = ["PLA", "--watts", "3", "--room", "20", *self.box]
+        for i in (1, 3, 5, 7):
+            with self.subTest(whole[i]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                run(*whole[:i], *whole[i + 2:])
+
     def test_the_limit_itself_is_never_fine(self):
         # Almost no heat, so the plastic is as warm as the room.
         for room, words in (("52.5", "Should stay stiff"), ("53.5", "CANNOT TELL"), ("54", "TOO HOT"), ("50,54", "CANNOT TELL")):
             self.assertIn(words, run("PLA", "--watts", "0.001", "--room", room, *self.box), room)
         self.assertIn("Should stay stiff", run("petg", "--watts", "0.001", "--room", "60", *self.box))
+        self.assertIn("TOO HOT", run("PETG", "--watts", "0.001", "--room", "65", *self.box))
         self.assertIn("TOO HOT", run("50", "--watts", "0.001", "--room", "51", *self.box))
 
     def test_always_a_range_with_its_weak_spots(self):
