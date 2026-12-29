@@ -25,6 +25,10 @@ class Workbench(unittest.TestCase):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
         self.root = Path(d.name).resolve()
+        home = mock.patch.dict(os.environ, HOME=str(self.root), USERPROFILE=str(self.root))  # never this computer's own Studio
+        home.start()
+        self.addCleanup(home.stop)
+        os.environ.pop("CAD_LAUNCHER_DIR", None)
         studio = self.root / "studio"
         studio.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).with_name("fake_studio.py")}" "$@"\n')
         studio.chmod(0o755)
