@@ -138,16 +138,16 @@ def handed_over(project):
 
 def choose_cad():
     """Make `cad` mean Studio's where Studio is installed. Only that one can build the sketches people draw there by hand."""
-    home = Path.home() / ".text-to-cad-studio"
+    home, own = Path.home() / ".text-to-cad-studio", Path.home() / ".printos/cad"
     if os.environ.get("CAD_LAUNCHER_DIR") or not (home / "bin/cad").is_file():  # Studio sets that one for the AI inside it
         return
-    # As in Studio's own studioEngine.ts. Without these its cad meets the other cad's server, and refuses to work with it.
-    studio = dict(CAD_STATE_DIR=f"{home}/cad/state", CAD_CACHE_DIR=f"{home}/cad/cache", CAD_ENGINE_DIR=f"{home}/cad/engine",
-                  CAD_ENGINE_PORT="3345", CAD_LAUNCHER_DIR=f"{home}/bin", CAD_UPDATE_CHECK="0", CAD_TELEMETRY="0",
-                  CAD_STUDIO_ENGINE="1", PATH=f"{home}/bin{os.pathsep}{os.environ.get('PATH', '')}")
+    # As in Studio's own studioEngine.ts, but with a server of our own: Studio starts its server with downloads allowed.
+    studio = dict(CAD_STATE_DIR=f"{own}/state", CAD_CACHE_DIR=f"{own}/cache", CAD_ENGINE_DIR=f"{own}/engine",
+                  CAD_ENGINE_PORT="3346", CAD_LAUNCHER_DIR=f"{home}/bin", CAD_UPDATE_CHECK="0", CAD_TELEMETRY="0",
+                  CAD_STUDIO_ENGINE="1", UV_OFFLINE="1", PATH=f"{home}/bin{os.pathsep}{os.environ.get('PATH', '')}")
     try:
-        # Does nothing where Studio's server runs already. Offline, because any design script could download packages.
-        subprocess.run([home / "bin/cad", "server", "start"], env=os.environ | studio | {"UV_OFFLINE": "1"},
+        # Does nothing where it runs already. Offline, because any design script could download packages.
+        subprocess.run([home / "bin/cad", "server", "start"], env=os.environ | studio,
                        capture_output=True, text=True, timeout=120, check=True)
         os.environ.update(studio)
     except (OSError, subprocess.SubprocessError) as exc:

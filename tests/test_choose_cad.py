@@ -41,10 +41,10 @@ class ChooseCad(test_project.Workbench):
         self.assertEqual(self.ran("--version"), "released    --version")
         self.assertFalse((self.root / "starts").exists())
 
-    def test_studio_is_used_with_its_own_server(self):
+    def test_studio_is_used_with_an_offline_server_of_our_own(self):
         self.cad(".text-to-cad-studio/bin", "studio")
-        self.assertEqual(self.ran("run", "a b.py", "--help"), "studio 3345 0 0 run a b.py --help")
-        self.assertEqual((self.root / "starts").read_text(), f"3345 {self.home}/cad/engine 1\n")
+        self.assertEqual(self.ran("run", "a b.py", "--help"), "studio 3346 0 0 run a b.py --help")
+        self.assertEqual((self.root / "starts").read_text(), f"3346 {self.root}/.printos/cad/engine 1\n")
 
     def test_inside_studio_its_settings_are_left_alone(self):
         self.cad(".text-to-cad-studio/bin", "studio")
@@ -65,7 +65,7 @@ class ChooseCad(test_project.Workbench):
         self.cad(".text-to-cad-studio/bin", "studio")
         self.start(build=["cad", "run", "clip.py"])
         self.assertIn("The design script failed", self.run_("slice", "--why", "x", ok=False, **self.env))
-        self.assertEqual((self.root / "said").read_text(), "studio 3345 0 0 run clip.py\n")
+        self.assertEqual((self.root / "said").read_text(), "studio 3346 0 0 run clip.py\n")
 
     def test_a_design_without_cad_starts_no_server(self):
         self.cad(".text-to-cad-studio/bin", "studio")
@@ -83,7 +83,7 @@ class ChooseCad(test_project.Workbench):
             with self.subTest(command[0]):
                 (self.root / "said").unlink(missing_ok=True)
                 self.run_(*command, ok=False, **self.env)
-                self.assertTrue((self.root / "said").read_text().startswith("studio 3345 "))
+                self.assertTrue((self.root / "said").read_text().startswith("studio 3346 "))
 
 
 if __name__ == "__main__":
