@@ -3,7 +3,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## Folder map
 - `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
-- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models.
+- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models. `core/strength.py`: judges layers from a text-to-cad solution.
 - `profiles/`: printer, process, filament, plate and colour, by Bambu Studio preset name.
 - `knowledge/`: short notes with sources. `integrations/`: the MCP server and other projects.
 
@@ -17,7 +17,8 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **Required settings are read back from the sliced file.** Bambu Studio ignores names it does not know, without saying so.
 - **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
 - **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
-- **CAD and strength simulation are left to other projects.** See `integrations/README.md`.
+- **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.
+- **Strength across layers is taken as 16 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
 
 ## Known limits
 - An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.

@@ -10,6 +10,14 @@ You say "make me a clip for this cable". The agent designs it, tries it in sever
 - **A failed check blocks the file.** On a Mac, only a click by you in a window can let it through, and that is recorded.
 - **The record writes itself.** Each project has a `PROJECT.md` with the picture, numbers, history and how the prints came out.
 
+With [text-to-cad](https://github.com/earthtojake/text-to-cad) installed you can also watch the part change live, and test whether it holds a weight **in each print pose**, because prints split between their layers:
+
+```text
+rotate x,y,z     times stronger  gives way first
+0,0,0                       2.8  in the plastic, 13.1 MPa near (0, -27, 19)  <- now
+90,0,0                      1.1  between layers, 14.1 MPa near (6, -43, 9)
+```
+
 It never starts a print. Passing the checks does not prove that a part fits or is strong enough.
 
 ## What you need

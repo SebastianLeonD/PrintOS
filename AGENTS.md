@@ -5,8 +5,10 @@ Run commands here with Python 3.11 or newer: `python3 -m core --help`. Projects 
 | When | Read |
 |---|---|
 | Making or changing an object | [design](skills/design/SKILL.md) |
+| Writing or viewing CAD with the `cad` command | [cad](skills/cad/SKILL.md) |
 | Parts touch, move, clip, screw or fit something real | also [fit](skills/fit/SKILL.md) |
 | Anything will be printed, or a print failed | [print](skills/print/SKILL.md) |
+| It must carry weight or force | [strength](skills/strength/SKILL.md) |
 | Asked for a review or a second opinion | [review](skills/review/SKILL.md), and change nothing |
 
 1. Continue a project by reading its PROJECT.md. Start one with `new`.

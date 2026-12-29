@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import os
 import shutil
@@ -13,7 +14,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from core import slicer, stl
+from core import slicer, stl, strength
 from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -336,8 +337,48 @@ def orient(project, config, extra):
           "still disagree, ask the owner which matters. Then set rotate in project.json.")
 
 
+def test_strength(project, config, step, study, limits):
+    """Solve one load with text-to-cad, then judge the layers in every pose from that one solution."""
+    folder, stale, _ = status(project, config)
+    if stale:
+        raise ValueError("\n".join(stale))
+    if not limits:
+        if slicer.preset("filament", profile(config)["filament"]).get("filament_type") != ["PLA"]:
+            raise ValueError("Only PLA's strength is built in. Give --limits ALONG,ACROSS in MPa from the filament's data sheet")
+        limits = strength.PLA
+    if len(limits) != 2 or not all(0 < v < math.inf for v in limits):
+        raise ValueError("--limits needs two strengths in MPa: along the layers, then across them, such as 37,16")
+    if not shutil.which("cad"):
+        raise ValueError("This needs text-to-cad. With the owner's yes: uv tool install cad==0.11.30, then cad telemetry off")
+    source = (folder / "source").resolve()
+    files = [(source / name).resolve() for name in (step, study)]
+    for file in files:
+        if not file.is_relative_to(source) or not file.is_file():
+            raise ValueError(f"{file.name} is not in {source}. The design script must write the STEP, and the study goes in inputs/")
+    out = folder / "strength"
+    shutil.rmtree(out, ignore_errors=True)
+    solve = subprocess.run(["cad", "step", "solve", files[0], "--study", files[1], "--out", out, "--deck"],
+                           capture_output=True, text=True, timeout=900)
+    if not (out / "ccx.inp").is_file():
+        raise ValueError("text-to-cad could not solve this:\n" + (solve.stdout + solve.stderr).strip()[-900:])
+    # It exits 1 when the part breaks on paper, with a full solution all the same.
+    subprocess.run(["cad", "run", "ccx", "-i", "ccx"], cwd=out, capture_output=True, timeout=900, check=True)
+    now = tuple(config["rotate"])
+    results = strength.compare(out, dict.fromkeys([now, *POSES]), limits)
+    for path in out.glob("ccx.*"):
+        path.unlink()  # tens of megabytes, and made again in seconds
+    print(f"{'rotate x,y,z':<16}{'times stronger':>15}  gives way first")
+    for pose, times, where, stress, place in results:
+        print(f"{','.join(map(str, pose)):<16}{times:>15.1f}  {where}, {stress:.1f} MPa near {place}" + ("  <- now" if pose == now else ""))
+    _, times, where, stress, place = results[0]
+    log(project, kind="strength", run=folder.name,
+        text=f"{times:.1f} times what {study} needs as it prints now; gives way first {where} near {place}")
+    print(f"Pictures are in {out}. Aim for 3 or more. This assumes solid plastic and one steady push: thin walls, low infill, "
+          "drops, heat and months of load all lower it. The 2 mm beside a held face is left out, so look there yourself.")
+
+
 def search(words):
-    places = [*(ROOT / "knowledge").glob("*.md"), *(ROOT / "skills").rglob("*.md"),
+    places = [*(ROOT / "knowledge").glob("*.md"), *(ROOT / "skills").glob("*/SKILL.md"),
               *(ROOT.parent / "Projects").glob("*/PROJECT.md")]
     words = [w.casefold() for w in words]
     found = False
@@ -365,6 +406,10 @@ def arguments(argv):
         "--pose", action="append", default=[], metavar="X,Y,Z", help="also try this rotation in degrees, as --pose=45,0,0")
     add("slice", "rebuild, slice and check").add_argument("--why", required=True, help="what changed and why")
     add("status", "say whether the latest slice is current and passes")
+    sub = add("strength", "test a load, and compare how each pose holds it")
+    sub.add_argument("step", help="STEP file the design script writes")
+    sub.add_argument("study", help="study file in inputs/, see skills/fea/SKILL.md")
+    sub.add_argument("--limits", metavar="ALONG,ACROSS", help="strength in MPa along and across the layers")
     sub = add("ready", "copy a passing slice to where the owner prints from")
     sub.add_argument("target", type=Path)
     sub.add_argument("--override", metavar="REASON", help="the owner's own reason. They must also confirm on screen")
@@ -399,6 +444,8 @@ def main(argv=None):
             latest = runs(project)[-1].name if runs(project) else None
             log(project, kind="result" if args.result else "note", text=args.text,
                 run=args.result and handed_over(project)[0] or latest)
+        if args.command == "strength":
+            test_strength(project, config, args.step, args.study, args.limits and [float(v) for v in args.limits.split(",")])
         if args.command == "ready":
             ready(project, config, args.target.resolve(), args.override)
     finally:

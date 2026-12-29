@@ -8,7 +8,8 @@ Start a print, install software, publish private designs, copy in code whose lic
 
 ## Easy to get wrong
 - Projects are private and live outside this folder.
-- `text-to-cad` is recommended but not installed by PrintOS.
+- `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `cad server start`.
+- A strength answer depends mostly on where the study holds the part.
 - "Checks passed" says nothing about fit or strength.
 
 ## Not tried yet
@@ -17,4 +18,5 @@ Reading status from a real printer, other printers, Linux and Windows, more than
 ## Next, in order
 1. Learn from real prints: compare each `note --result` with what the checks said and correct the limits.
 2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
-3. Strength checks and lighter shapes through text-to-cad, then image to CAD.
+3. Break a few printed test bars to replace the guessed layer strength.
+4. Lighter shapes, then image to CAD.

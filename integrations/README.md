@@ -17,7 +17,16 @@ The server refuses to send the access code unless the printer's certificate is s
 ## Recommended, installed separately
 | Project | For | License | Why it is not copied here |
 |---|---|---|---|
-| [text-to-cad](https://github.com/earthtojake/text-to-cad) | CAD, drawings, strength simulation | MIT | Large and updated daily. Sends usage statistics unless turned off |
+| [text-to-cad](https://github.com/earthtojake/text-to-cad) 0.11.30 | CAD, live view, strength simulation | MIT | The program is large. Its `cad` and `fea` skills are copied, see below |
 | [CadQuery](https://github.com/CadQuery/cadquery) | CAD scripts | Apache 2.0 | Fetched by `uv` when a design needs it |
+
+### text-to-cad
+    uv tool install cad==0.11.30
+    cad telemetry off
+    cad update auto off
+
+It downloads about 500 MB the first time it is used. It sends usage statistics unless turned off, as above. `skills/cad` and `skills/fea` are unchanged copies from its version 0.11.30 (commit 5ee29e3), under the MIT license in each folder. Update the program and both folders together.
+
+PrintOS adds what it leaves out: printed layers are weaker than the plastic. `core/strength.py` reads the same solution and works out the pull and shear between layers for each print pose.
 
 Looked at and left out: [Flowful CAD skill](https://github.com/flowful-ai/cad-skill) allows noncommercial use only, which does not fit an MIT project. [Tweaker-3](https://github.com/ChristophSchranz/Tweaker-3) (GPL) guesses a good pose; `orient` slices each pose instead.

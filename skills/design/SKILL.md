@@ -4,9 +4,10 @@ description: Create or change a printable object. Use for any request to make, m
 ---
 1. Write down what it must do, the sizes that matter in mm, where force pushes and what must stay clear. Ask only for sizes you cannot work out.
 2. For something common, look for an existing model first. Check that its license allows the use.
-3. Write the design as a script in the project's `inputs/`, with every dimension a named value at the top. If the `cad` command from [text-to-cad](https://github.com/earthtojake/text-to-cad) is installed, use its skills: they also cover drawings and strength. Otherwise use CadQuery through `uv`. Installing anything needs the owner's yes.
+3. Write the design as a script in the project's `inputs/`, with every dimension a named value at the top. If the `cad` command is installed, follow the [cad skill](../cad/SKILL.md), run `cad server start`, export both STL and STEP, and give the owner the `view:` link so they can watch the part change. Otherwise use CadQuery through `uv`. Installing anything needs the owner's yes.
 4. Make the script test itself. Assert the requested sizes, one valid solid per part, and that moving parts clear each other through the whole movement. A failed assert stops the print.
 5. In `project.json` set `build` to the command as a list, and `models` to the STL files it writes:
+   `"build": ["cad", "run", "clip.py"], "models": ["clip.stl"]`, or for CadQuery
    `"build": ["uv", "run", "--python", "3.12", "--with", "cadquery>=2.6,<2.8", "python", "make.py"], "models": ["clip.stl"]`
    For a downloaded STL, leave `build` empty. If some parts are scripted and one is downloaded, have the script write out the downloaded one too.
 6. Continue with the print skill.

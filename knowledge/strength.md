@@ -27,6 +27,10 @@ Use when: a part must carry load, hold a screw, bend, or live somewhere warm.
 - Prusament PLA: loses strength above 60 C [PRUSAMENT]
 - Not for a parked car, near heaters or hot liquids. Outdoors is a poor fit (UV, heat) [PRUSAMENT].
 
+## Pose and load
+- PLA Basic pulled apart: 39 MPa along layers, 35 across, solid annealed samples [TDS]. Real prints can be far weaker across.
+- Compare poses for a real load with the `strength` command.
+
 ## Creep (slow sag under steady load)
 - PLA parts creep; print settings change how fast [CREEP].
 - Safe long-term stress: no source found, test it. Load a sample for days and measure.

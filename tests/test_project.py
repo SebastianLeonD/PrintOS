@@ -19,7 +19,7 @@ TRIANGLE = [(0, 0, 0), (10, 0, 0), (0, 20, 30)]
 LOOSE = GOOD.replace("; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X40", "; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X90")
 
 
-class Project(unittest.TestCase):
+class Workbench(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -70,6 +70,8 @@ class Project(unittest.TestCase):
     def page(self):
         return (self.p / "PROJECT.md").read_text()
 
+
+class Project(Workbench):
     def test_slice_then_ready(self):
         self.start()
         self.assertIn("Checks passed", self.run_("slice", "--why", "first try"))
