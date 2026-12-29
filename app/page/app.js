@@ -4,6 +4,7 @@ import * as byHand from '/sizes.js';
 import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
 export { $, ask, button, el, oops };
 const { Print } = await import('/print.js').catch(() => ({})); // an app that was started before this file existed does not serve it
+const { Add } = await import('/add.js').catch(() => ({}));
 
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text, ...more) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; e.append(...more); return e; }
@@ -14,7 +15,7 @@ const given = /^#([\w-]{40,})$/.exec(location.hash);
 if (given) { sessionStorage.setItem('printos', given[1]); history.replaceState(null, '', '/'); }
 async function ask(path, body, signal) {
   let r;
-  try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.getItem('printos') || '' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); }
+  try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.getItem('printos') || '' }, ...(body && { method: 'POST', body: body instanceof Blob ? body : JSON.stringify(body) }) }); }
   catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(Error('PrintOS does not answer. Is it open on the Mac? Trying again.'), { lost: true }); }
   if ($('#oops')?.dataset.lost) $('#oops').remove();
   if (r.ok) return /^\/api\/(model|picture|lines)\b/.test(path) ? r.arrayBuffer() : r.json();
@@ -33,7 +34,7 @@ const date = (d) => { const t = new Date(d.replace(' ', 'T')); return isNaN(t) ?
 const length = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.round(m)} min`;
 const view = View($('#stage canvas'));
 const print = view && Print ? Print(view, $('#key'), (name, run) => ask(`/api/lines?name=${encodeURIComponent(name)}&run=${run}`)) : { show() {}, at() {}, minutes: () => null };
-let known = false, parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
+let known = false, adds = 0, parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
 const part = () => parts.find((p) => p.name === open);
 const number = (run) => +run.slice(4);
 const older = (p) => look && look !== p?.shape ? p?.versions.find((v) => v.run === look && v.models?.length) : null; // the earlier version that is being looked at
@@ -191,6 +192,7 @@ function home(h, s) {
   h.append(el('p', 'verdict quiet', here.length ? 'White is printed. See-through is still to print.' : 'Describe something you want, and it will stand here.'));
   for (const p of needs) s.append(row(p.title, p.chat === 'asks' ? 'Claude has a question for you.' : NEXT[p.state], () => go(p.name), 'tape'));
   for (const p of works) s.append(row(p.title, p.job?.busy ? 'Being sliced now.' : 'Claude is working on it.', () => go(p.name)));
+  s.append(...(adding?.offer() || []));
   const f = el('div'); f.id = 'folds'; s.append(f);
   if (here.length) f.append(fold('All parts', here.length, ...here.map((p) => row(p.title, WORD[p.state], () => go(p.name)))));
   if (gone.length) f.append(fold('Put away', gone.length, ...gone.map((p) => row(p.title, WORD[p.state], () => go(p.name)))));
@@ -208,6 +210,7 @@ const versions = (p) => fold('Versions', p.versions.length, ...p.versions.map((v
 function about(h, s, p) {
   const busy = p.job?.busy, a = el('div', 'acts'), job = (cls, name, text) => { const b = button(cls, name, () => { b.disabled = true; send(text); }); b.disabled = busy || !!p.chat; return b; };
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
+  const came = p.versions?.length < 2 && p.log.find((l) => l.kind === 'added'); if (came) s.append(el('p', 'quiet', came.text));
   if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
   if (p.state === 'checked' && !busy) a.append(job('main', 'Get it ready to print', JOBS.ready));
   const stale = p.why?.length && p.why.every((w) => w.startsWith('The design or settings changed after')); // nothing to fix, only to slice
@@ -350,13 +353,14 @@ const send = (text, pics = []) => { const name = open; if (phone.matches && !lev
 let taking = false;
 async function back() { if (taking) return; taking = true; const name = open; try { const m = await ask('/api/back', { name }); put(name, m.text, m.pictures.map(tray.made)); if (m.id) await ask('/api/back', { name, got: m.id }); } catch (e) { oops(e); } taking = false; }
 $('#say').onsubmit = async (e) => { e.preventDefault(); const name = open; await tray.settled(); const text = typing.value; if (name !== open || !text.trim() && !tray.any() || chat?.busy && !can()) return; typing.value = ''; const pics = tray.empty(); grow(); keys(); send(text, pics); };
-tray.start(typing, can, () => { keys(); room(); });
+const adding = Add?.({ $, ask, button, el, oops, go, load });
+tray.start(typing, can, () => { keys(); room(); }, adding);
 $('#stop').onclick = () => ask('/api/stop', { name: open }).catch(oops);
 typing.onfocus = () => { if (phone.matches && !level) { level = 1; room(); } };
 
 // ---- where we are
 async function load() {
-  try { ({ parts, gaps, phone: reach } = await ask('/api/parts')); known = true; } catch (e) { return oops(e); }
+  try { ({ parts, gaps, adds, phone: reach } = await ask('/api/parts')); known = true; adding?.can(adds); } catch (e) { return oops(e); }
   if (open && !part()) return go('');
   for (const p of parts) if (p.name !== open) heed(p.name, p.title, p.chat);
   side(); await stage();

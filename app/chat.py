@@ -250,7 +250,7 @@ class Chat:
         return [n for e in self.events + [self.next or {}] for n in e.get("pictures", [])]
 
     def work(self, text, names):
-        before, error = set(parts.names()), None
+        error = None
         try:
             error = self.turn(text, names)
         except Exception as exc:  # whatever it is, the chat must not stay busy for ever
@@ -267,7 +267,7 @@ class Chat:
             self.add("note", "Stopped")
         elif error:
             self.add("error", error)
-        new = set(parts.names()) - before
+        new = set(parts.names()) - self.known  # a file dropped in meanwhile is known
         with self.lock:
             if self.next and (self.stopped or error):
                 self.next["back"] = True

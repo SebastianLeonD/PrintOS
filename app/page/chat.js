@@ -40,15 +40,15 @@ export const tray = {
     } });
   },
   can: () => false,
-  start(typing, can, tell) {
+  start(typing, can, tell, models) {
     changed = tell; tray.can = can; const files = $('#files'), box = $('#say'), pictures = (d) => [...(d?.files || [])].filter((f) => f.type.startsWith('image/') || /\.hei[cf]$/i.test(f.name));
     $('#add').onclick = () => files.click();
     files.onchange = () => { tray.add([...files.files]); files.value = ''; };
     typing.addEventListener('paste', (e) => { const all = pictures(e.clipboardData); if (!all.length || !can() || e.clipboardData.getData('text/plain')) return; e.preventDefault(); tray.add(all); });
     const holds = (e) => e.dataTransfer?.types.includes('Files');
-    addEventListener('dragover', (e) => { if (holds(e)) { e.preventDefault(); box.classList.toggle('over', can()); } }); // anywhere: a miss would open the file instead of the page
-    addEventListener('dragleave', (e) => { if (!e.relatedTarget) box.classList.remove('over'); });
-    addEventListener('drop', (e) => { if (!holds(e)) return; e.preventDefault(); box.classList.remove('over'); if (!can()) return; const all = pictures(e.dataTransfer); if (all.length) tray.add(all); else oops(Error('Only pictures can be added here.')); });
+    addEventListener('dragover', (e) => { if (!holds(e)) return; e.preventDefault(); const only = [...e.dataTransfer.items].every((i) => i.type.startsWith('image/')); box.classList.toggle('over', only && can()); models?.over(!only); }); // anywhere: a miss would open the file instead of the page
+    addEventListener('dragleave', (e) => { if (!e.relatedTarget) { box.classList.remove('over'); models?.over(false); } });
+    addEventListener('drop', (e) => { if (!holds(e)) return; e.preventDefault(); box.classList.remove('over'); models?.over(false); const all = pictures(e.dataTransfer), rest = [...e.dataTransfer.files].filter((f) => !all.includes(f)); if (all.length && can()) tray.add(all); if (rest.length) { if (models) models.add(rest); else oops(Error('Only pictures can be added here.')); } });
   },
 };
 function draw() {
