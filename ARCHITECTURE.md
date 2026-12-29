@@ -16,7 +16,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **Instructions are short and checks are code.** Agents skip long instructions. They cannot skip `ready`.
 - **Required settings are read back from the sliced file.** Bambu Studio ignores names it does not know, without saying so.
 - **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
-- **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices, not measurements.
+- **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
 - **CAD and strength simulation are left to other projects.** See `integrations/README.md`.
 
 ## Known limits

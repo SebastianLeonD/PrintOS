@@ -10,6 +10,7 @@ Format: symptom -> likely cause -> first fix.
 - Spaghetti -> part came off the bed or collapsed -> fix adhesion (bed +5 to 10 C), add brim or support [PSPAG]
 - Gaps in top surface -> wrong flow or nozzle size, dirty extruder -> check nozzle setting and extruder, then flow calibration [BCOM]
 - Lines printed in mid-air -> overhang or floating feature without support -> reorient, chamfer, or enable support [FDM]
+- Drooping loops under an arm although supports were on -> thin tree supports came loose -> normal supports, or a pose that puts the arm on the plate (seen once on an A1, PLA)
 - Sagging bridge -> too long, or wrong bridge speed/flow -> support, or tune bridge speed and flow [BCOM]
 - Weak or splitting layers -> under-extrusion, too cold, too much cooling -> nozzle +5 C steps, slow down, clear clog [BCOM][PSPLIT]
 - Parts fused (print-in-place) -> gap too small in XY or Z -> widen to 0.3 to 0.5 mm per side [PMOD][JLC]
