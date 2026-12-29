@@ -23,6 +23,7 @@ except ImportError:  # Windows
 from app import add, lines, parts, pictures, shows, sizes, tries
 from app.chat import Chat, kill
 from core import __main__ as printos
+from core import push
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
@@ -295,6 +296,7 @@ def main():
     def leave(*_):
         for process in [c.process for c in app.chats.values() if c.process] + list(parts.slicing.values()):
             kill(process)
+        push.stop()
         try:
             app.let_in(False)
         except ValueError:

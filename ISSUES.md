@@ -1,6 +1,10 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — "Push on it" promised too much for short tabs and mixed plates
+- **Root cause:** the plastic within 2 mm of a held side was left out, because a false peak sits in the corner. But a short tab breaks just there: an 8 mm one was given 135 N where a sum by hand says 78. And the fill was averaged over all pieces on the plate, so a hollow one looked fuller beside a solid one.
+- **Fix:** beside the hold the average of each small piece counts, checked against five bars worked out by hand. Of several pieces the others count as solid. Found by a reviewer before it was live. It also found that an open model kept the Mac busy for 150 seconds, that quitting left the calculation running, and that a small hostile 3MF could keep it busy for an hour.
+
 ## 2026-12-29 — App: a waiting message, a size typed on another device or a half written change could be lost
 - **Root cause:** a message was deleted when it was handed to the page, before the page had it. A form left open sent the newest state of the design instead of the one it showed. A change ended halfway left files of two versions, unmarked.
 - **Fix:** the page confirms what it got; a sheet acts on what it shows; a mark is written before a change and `mend` puts it back at the next start. Also: a part Claude is still making can't be changed by hand, and a minus sign before a number that was 0 is refused, not dropped. Found by a reviewer that had not written it, before the owner used it.
@@ -63,8 +67,3 @@
 ## 2026-12-29 — A test with a deliberate break kept failing after the break was undone
 - **Root cause:** the file went back within the same second and at the same size, so Python kept using its cached copy of the broken one.
 - **Fix:** delete `__pycache__`, or run such tests with `PYTHONDONTWRITEBYTECODE=1`.
-
-## 2026-12-29 — A thin fin was missing from the print and the check passed
-- **Symptom:** a 0.3 mm fin, 10 mm tall, got no plastic at all, and `ready` handed the file over.
-- **Root cause:** the check looked at what is printed, never at what is missing. The slicer drops anything thinner than a line without a word.
-- **Fix:** every piece of the model's surface must have plastic near it. Tried on 13 real slices without a false alarm, and on fins pointing up, sideways and flat.

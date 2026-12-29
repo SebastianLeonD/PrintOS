@@ -5,6 +5,7 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -46,16 +47,25 @@ class ByHand(unittest.TestCase):
                 got = push.solve(body, side(body, axis, 0), [side(body, *top)[0], spot], (31, 14), (31, 28))
                 self.assertAlmostEqual(got["moves"], 16.05, delta=.4)
                 for way in ("push", "pull"):
-                    self.assertEqual(got["ways"][way]["where"], where)
-                    self.assertTrue(times < got["ways"][way]["holds"] < times * 1.13, got["ways"][way]["holds"])
-                    self.assertAlmostEqual(got["ways"][way]["most"] / kind, got["ways"][way]["holds"] / times, delta=.05)
+                    self.assertEqual(got["ways"][way]["where"].partition(",")[0], where)
+                    self.assertTrue(times * .93 < got["ways"][way]["holds"] < times * 1.13, got["ways"][way]["holds"])
+                    self.assertTrue(kind < got["ways"][way]["most"] < kind * 1.13, got["ways"][way]["most"])
+
+    def test_a_short_tab_breaks_at_its_root(self):
+        # 10 wide, 3 thick, 100 N 2 mm from the end: at the root 6 * 100 * (L - 2) / 90 MPa, against 31. With the tenth that is taken off it may be 5 % too kind, no more.
+        for long, holds in ((5, 1.55), (8, .775), (20, .258)):
+            body = block(long, 10, 3)
+            got = push.solve(body, side(body, 0, 0), [side(body, 2, 3)[0], [long - 2, 5, 3]], (31, 14), (31, 28))["ways"]["push"]
+            self.assertTrue(holds * .7 < got["holds"] * tries.SKIN < holds * 1.05, (long, got["holds"]))
+            self.assertIn("right beside where it is held", got["where"])
+            self.assertLess(got["weakest"]["place"][0], 3)
 
     def test_pressing_layers_together_does_not_part_them_but_pulling_does(self):
         # A standing post pushed on its top: 100 N over 100 mm2 is 1 MPa. Pressed, only the plastic counts (31 times); pulled, the layers (14 times).
         body = block(10, 10, 40)
         got = push.solve(body, side(body, 2, 0), [side(body, 2, 40)[0], [5, 5, 40]], (31, 14), (31, 28))
         self.assertGreater(got["ways"]["push"]["holds"], got["ways"]["pull"]["holds"] * 1.5)
-        self.assertEqual(got["ways"]["pull"]["where"], "between layers")
+        self.assertIn("between layers", got["ways"]["pull"]["where"])
 
     def test_heat_fades_along_a_bar_as_the_book_says(self):
         body = block(10, 10, 100)
@@ -91,6 +101,17 @@ class Hangs(unittest.TestCase):
             time.sleep(3)
             self.assertEqual(list(Path(d).iterdir()), [])
 
+    def test_when_the_app_ends_nothing_runs_on(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / "x"
+            folder.mkdir()
+            code = f"import sys, threading, time, os; sys.path.insert(0, {str(push.Path(push.__file__).parents[1])!r}); from core import push; from pathlib import Path\n" \
+                   f"threading.Thread(target=push.run, args=(['sh', '-c', 'sleep 2; touch ../late'], Path({str(folder)!r}), 30), daemon=True).start(); time.sleep(.5); push.stop(); os._exit(0)"
+            subprocess.run([sys.executable, "-B", "-c", code], check=True, timeout=20)
+            self.assertFalse(folder.exists())
+            time.sleep(2)
+            self.assertFalse((Path(home) / "late").exists())
+
     def test_a_part_that_cannot_be_prepared_says_so(self):
         body = block(10, 10, 10)
         with mock.patch.object(push, "tools", lambda: (["false"], ["false"])), self.assertRaisesRegex(ValueError, "could not be prepared"):
@@ -110,7 +131,7 @@ class Asked(test_app.Served):
         def solve(*given):
             self.solved.append(given)
             return dict(kind="push", newton=100, ways=dict(push=dict(holds=2, most=5, where="between layers"), pull=dict(holds=1, most=1, where="in the plastic")))
-        for patch in (mock.patch.object(push, "solve", solve), mock.patch.object(tries, "is_pla", lambda project: True)):
+        for patch in (mock.patch.object(push, "solve", solve), mock.patch.object(tries, "is_pla", lambda profile: True)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -125,9 +146,26 @@ class Asked(test_app.Served):
     def test_the_weight_allows_for_what_is_hollow(self):
         self.trying()
         got = self.trying()
-        # 100 N x 2, a tenth off for the skin, half full: 90 N. The kind end is 100 N x 5, solid.
-        self.assertEqual((got["full"], got["ways"]["push"]["breaks"], got["ways"]["push"]["most"], got["ways"]["pull"]["breaks"]), (.5, 90, 500, 45))
+        # Two pieces, and it is not known which is the hollow one. If the other took 1.24 g, this one has only its infill, 15 %: 100 N x 2, a tenth off for the skin, x .15 = 27 N.
+        # The kind end is 100 N x 5, solid.
+        self.assertEqual((got["full"], got["ways"]["push"]["breaks"], got["ways"]["push"]["most"], got["ways"]["pull"]["breaks"]), (.15, 27, 500, 13.5))
         self.assertEqual(len(self.solved), 1)  # asked again it is not worked out again
+
+    def test_a_part_of_one_piece_is_as_full_as_it_weighs(self):
+        stl.write(self.one / "runs/run-0001/source/a.stl", block(10, 10, 20))  # 2.48 g if solid
+        got = self.trying(spot=[2, [10, 5, 5]], held=[0, 1])
+        self.assertEqual((got["full"], got["ways"]["push"]["breaks"]), (.5, 90))
+
+    def test_an_open_piece_is_refused_at_once(self):
+        stl.write(self.one / "runs/run-0001/source/a.stl", self.body[:-3])
+        self.assertIn("not closed", self.trying(400)["error"])
+        self.assertEqual(self.solved, [])
+
+    def test_a_new_version_with_the_same_shape_gets_its_own_answer(self):
+        first = self.trying()
+        shutil.copytree(self.one / "runs/run-0001", self.one / "runs/run-0002")
+        second = self.trying(run="run-0002")
+        self.assertEqual((first["run"], second["run"], first["id"] == second["id"]), ("run-0001", "run-0002", False))
 
     def test_only_the_piece_that_was_tapped(self):
         self.trying(held=[13, 12], spot=[14, [40, 5, 5]])
@@ -139,7 +177,7 @@ class Asked(test_app.Served):
     def test_nonsense_is_refused_before_anything_runs(self):
         for more in (dict(name="../one"), dict(name="none"), dict(run="../run-0001"), dict(run=None), dict(run="run-0002"), dict(n=1), dict(n=-1), dict(n=True), dict(n="0"), dict(held=[]),
                      dict(held=None), dict(held=[24]), dict(held=[-1]), dict(held=["0"]), dict(held=[True]), dict(spot=[2]), dict(spot=[99, [0, 0, 0]]), dict(spot=[2, [0, 0]]),
-                     dict(spot=[2, ["a", 0, 0]]), dict(spot=[2, [math.inf, 0, 0]])):
+                     dict(spot=[2, ["a", 0, 0]]), dict(spot=[2, [math.inf, 0, 0]]), dict(spot=[2, [1e200, 0, 0]]), dict(spot=[2, [10 ** 400, 0, 0]])):
             self.trying(400, **more)
         self.assertEqual(self.solved, [])
         self.assertEqual(self.ask("POST", "/api/try", dict(name="one"), X_Key="x")[0], 403)
@@ -172,9 +210,9 @@ class Asked(test_app.Served):
         self.assertEqual(self.ask("POST", "/api/keep", dict(name="one", id=key, way="push", text="anything"))[0], 200)
         said = printos.history(self.one)[-1]
         self.assertEqual((said["kind"], said["run"]), ("strength", "run-0001"))
-        self.assertIn("pushed at (10, 5, 5) as it lies on the plate. It gives way between 20.2 and 112.4 lb (90 and 500 N), between layers", said["text"])  # 90 / 4.448 and 500 / 4.448
+        self.assertIn("pushed at (10, 5, 5) as it lies on the plate. It gives way between 6.0 and 112.4 lb (27 and 500 N), between layers", said["text"])  # 27 / 4.448 = 6.07, rounded down
         self.part("two")
-        for more in (dict(name="two"), dict(way="x"), dict(id="0" * 64), dict(id="../../x"), dict(id=None)):
+        for more in (dict(name="two"), dict(way="x"), dict(way=[]), dict(way={}), dict(id="0" * 64), dict(id="../../x"), dict(id=None)):
             self.assertEqual(self.ask("POST", "/api/keep", dict(name="one", id=key, way="push") | more)[0], 400, more)
         self.assertEqual(len(printos.history(self.one)), 1)
 

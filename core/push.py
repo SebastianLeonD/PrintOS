@@ -4,9 +4,11 @@
 out, and core/strength.py judge the layers. Both programs come with text-to-cad and are only ever used where they already are.
 Everything is linear, so one answer serves every weight and every temperature.
 """
+import contextlib
 import json
 import math
 import os
+import shutil
 import signal
 import struct
 import subprocess
@@ -21,6 +23,8 @@ FINGER = 5  # mm: the push is spread over a spot this far around the place point
 SIDES = ((0, 1, 2), (0, 3, 1), (1, 3, 2), (2, 3, 0))  # CalculiX's faces of a tetrahedron
 EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))  # where its nodes 5 to 10 lie
 PIECES = 60_000  # more would take minutes and hundreds of megabytes
+
+running = {}  # what is calculating now, and its folder
 
 
 def tools():
@@ -62,6 +66,9 @@ def solve(body, held, spot, limits, kind):
             (_, times, where, *_), = strength.compare(folder, [(0, 0, 0)], limits, sign)[0]
             most = strength.compare(folder, [(0, 0, 0)], kind, sign)[0][0][1]
             ways[way] = strength.picture(folder, (0, 0, 0), limits, sign) | dict(holds=times, most=most, where=where)
+            close, kind_of, spot_there = beside(folder, limits, sign)
+            if close < times:
+                ways[way] |= dict(holds=close, where=f"{kind_of}, right beside where it is held", weakest=spot_there)
         job, moved = json.loads((folder / "job.json").read_text()), strength.bends(folder / "ccx.dat")
         there = [sum(moved[n][i] for n in job["pushed"]) / len(job["pushed"]) for i in range(3)]
         shared = {k: ways["push"][k] for k in ("points", "bends", "faces")}
@@ -69,9 +76,30 @@ def solve(body, held, spot, limits, kind):
                     ways={way: {k: v for k, v in found.items() if k not in shared} for way, found in ways.items()})
 
 
+def beside(folder, limits, sign):
+    """How much the plastic right beside the held places takes, and where: a short tab breaks there and nowhere else.
+    The very corner has a peak that is not real, and grows with finer pieces. The middle of each piece's four points agrees with bars worked out by hand."""
+    from core import strength
+    nodes, elements, held = strength.deck(folder / "ccx.inp")
+    skipped, found = strength.left_out(nodes, elements, held), {}
+    for e, s in strength.stresses(folder / "ccx.dat", sign):
+        if e in skipped:
+            found.setdefault(e, []).append(s)
+    holds, worst, where = math.inf, None, ""
+    for e, all_four in found.items():
+        s = [sum(v) / len(v) for v in zip(*all_four)]
+        for limit, stress, name in ((limits[0], strength.along(s), "in the plastic"), (limits[1], strength.across(s, (0, 0, 1)), "between layers")):
+            if stress and limit / stress < holds:
+                holds, worst, where = limit / stress, e, name
+    moved = strength.bends(folder / "ccx.dat")
+    place, drift = ([round(sum(of[n][i] for n in elements[worst]) / 4, 5) for i in range(3)] if worst else None for of in (nodes, moved))
+    return holds, where, dict(place=place, bends=drift)
+
+
 def run(command, folder, seconds):
     """In a group of its own: CalculiX is started by a script, and would run on if only that were stopped."""
     with subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True) as process:
+        running[process] = folder
         try:
             text = process.communicate(timeout=seconds)[0]
             return process.returncode, text
@@ -80,6 +108,16 @@ def run(command, folder, seconds):
             if isinstance(exc, subprocess.TimeoutExpired):
                 raise ValueError("This shape takes too long to calculate. A simpler model of it would work") from None
             raise
+        finally:
+            del running[process]
+
+
+def stop():
+    """For when the app ends in the middle: nothing would clear up after it."""
+    for process, folder in list(running.items()):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def facing(points):

@@ -1,7 +1,7 @@
 // Push on a part, or heat it, where you tap it. The Mac works out one push and one heat; every weight and temperature follows from that here.
 const LB = 4.448, HARD = 54, COOL = 20; // newton in a pound; C where PLA goes soft, and where the colours begin
 const WARM = ['cool', '75 °F', '80 °F', '88 °F', '99 °F', 'soft'], NEAR = ['over 10', '5 to 10', '3 to 5', '2 to 3', '1 to 2', 'breaks'];
-const lb = (n) => { const v = n / LB; return v >= 10 ? String(Math.round(v)) : v.toFixed(1); }, fahrenheit = (c) => Math.round(c * 1.8 + 32);
+const lb = (n) => { const v = n / LB; return v >= 10 ? String(Math.floor(v)) : (Math.floor(v * 10) / 10).toFixed(1); }, fahrenheit = (c) => Math.round(c * 1.8 + 32);
 const kg = (n) => { const v = n / 9.81; return v >= 10 ? String(Math.round(v)) : v.toFixed(1); };
 
 // The side of a part around a triangle: a flat side as far as it is flat, or all round a hole. By the edges that triangles share.
@@ -68,11 +68,12 @@ export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave })
     me.bend = () => (push ? (me.way === 'push' ? 1 : -1) * me.value / data.newton / data.full * larger() : 0);
     me.spot = () => { if (!push || !me.spot3 || me.step !== 'result' && me.step !== 'busy' || !stage) return null; const b = stage.bodies[me.n];
       let q = me.spot3; if (me.step === 'result') { const w = answer().weakest; q = w.place.map((v, i) => v + w.bends[i] * me.bend()); } return q.map((v, i) => v + b.at[i] + (i < 2 ? stage.mid[i] : 0)); };
+    me.aims = () => me.step === 'held' || me.step === 'spot';
     me.over = () => { over = true; };
 
     function said() {
       if (push) { const b = answer().breaks, n = me.value;
-        return n >= b ? 'It may give way now, at the ring.' : `Bends up to ${real(n) < .1 ? 'less than 0.1' : real(n).toFixed(1)} mm. ${n > b / 3 ? 'More than I would trust it with.' : 'It should hold this.'}`; }
+        return n >= b ? 'It may give way now, at the ring.' : `Bends ${real(n) < .1 ? 'less than 0.1' : `up to ${real(n).toFixed(1)}`} mm. ${n > b / 3 ? 'More than I would trust it with.' : 'It should hold this.'}`; }
       const soft = data.warm.map((w) => me.room + (me.value - me.room) * w >= HARD), hot = data.points.filter((_, i) => data.warm[i] > .999);
       if (!soft.includes(true)) return `Stays hard. PLA goes soft at ${fahrenheit(HARD)} °F (${HARD} °C).`;
       if (me.room >= HARD || soft.every(Boolean)) return 'All of it goes soft.';
@@ -96,7 +97,7 @@ export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave })
       const parts = [head(push ? `Breaks at ${lb(b)} to ${lb(answer().most)} lb` : 'How far the heat gets'), text, row(el('div', 'track', null, slide), out), key];
       if (push) { const keep = button('other', 'Note it', () => { keep.disabled = true; ask('/api/keep', { name: p.name, id: data.id, way: me.way }).then(() => { keep.textContent = 'Noted'; }).catch((e) => { keep.disabled = false; oops(e); }); });
         parts.push(el('div', 'acts', null, pick('Push', me.way === 'push', () => turn('push')), pick('Pull', me.way === 'pull', () => turn('pull')), again('Elsewhere', 'spot'), keep),
-          el('p', 'quiet', `Colours: times stronger than needed. An estimate for PLA, ${Math.round(data.full * 100)}% full, one steady push. ${larger() < 1.5 ? '' : `The bend is drawn ${Math.round(larger())} times larger. `}Never trust it where someone could get hurt.`)); }
+          el('p', 'quiet', `Colours: times stronger than needed. An estimate for PLA, ${Math.round(data.full * 100)}% full, one steady push. PLA slowly sags under a weight that stays. ${larger() < 1.5 ? '' : `The bend is drawn ${Math.round(larger())} times larger. `}Never trust it where someone could get hurt.`)); }
       else parts.push(el('div', 'acts', null, pick('In a room', me.room === 22, () => { me.room = 22; next('result'); }), pick('In a hot car', me.room === 47, () => { me.room = 47; next('result'); }), again('Elsewhere', 'held')),
         el('p', 'quiet', 'An estimate for PLA in still air, once it has been hot for a long time. Under weight it sags sooner.'));
       return parts;

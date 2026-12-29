@@ -23,13 +23,13 @@ def can(name):
     """Whether this part can be tried here: plain PLA, and the programs are there."""
     try:
         push.tools()
-        return is_pla(parts.folder_of(name))
+        return is_pla(printos.profile(printos.load(parts.folder_of(name))))
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         return False
 
 
-def is_pla(project):
-    return slicer.preset("filament", printos.profile(printos.load(project))["filament"]).get("filament_type") == ["PLA"]
+def is_pla(profile):
+    return slicer.preset("filament", profile["filament"]).get("filament_type") == ["PLA"]
 
 
 def corners(name, run, index):
@@ -38,14 +38,18 @@ def corners(name, run, index):
     return [p for t in struct.iter_unpack("<12fH", data[84:]) for p in (t[3:6], t[6:9], t[9:12])]
 
 
-def filled(name, run):
-    """How much of the part is plastic, from its real slice. 1 where that is not known would be too kind, so then it is refused."""
+def filled(name, run, mine):
+    """How much of this piece, solid volume `mine`, is plastic at least, from its real slice. Not known: refused, as 1 would be too kind.
+    The slice only tells the weight of all together. So the others count as solid, but no piece has less than its infill."""
     folder = parts.PROJECTS / name / "runs" / run
-    facts, count = printos.record(folder).get("facts") or {}, len(parts.chosen(parts.PROJECTS / name, folder)["models"])
+    record = printos.record(folder)
+    facts, count = record.get("facts") or {}, len(parts.chosen(parts.PROJECTS / name, folder)["models"])
     whole = sum(stl.volume(b) for n in range(count) for b in stl.bodies(corners(name, run, n))) * PLA_WEIGHS
     if not facts.get("grams") or whole <= 0:
         raise ValueError("This version was never sliced, so it is not known how full it is printed. Slice it first")
-    return min(1, max(.05, (facts["grams"] - (facts.get("support_grams") or 0)) / whole))
+    infill = re.fullmatch(r"(\d+(?:\.\d+)?)%", str(record["inputs"]["choices"]["settings"].get("sparse_infill_density")))
+    used, mine = facts["grams"] - (facts.get("support_grams") or 0), mine * PLA_WEIGHS
+    return min(1, max(float(infill[1]) / 100 if infill else 0, .05, (used - (whole - mine)) / mine))
 
 
 def one_body(points, triangles):
@@ -56,6 +60,8 @@ def one_body(points, triangles):
         if found:
             if len(found) < len(place):
                 raise ValueError("Those places are on separate pieces. Tap places on one and the same piece")
+            if not stl.closed(body):
+                break
             return body, [found[t] for t in triangles]
     raise ValueError("That piece is not closed, so it can't be calculated")
 
@@ -69,23 +75,23 @@ def path_of(key):
 def work_out(name, body):
     """held: numbers of triangles. spot: [number, [x, y, z]], or nothing for heat."""
     project, run, n, held, spot = parts.folder_of(name), body.get("run"), body.get("n"), body.get("held"), body.get("spot")
-    if not is_pla(project):
-        raise ValueError("Only PLA is built in, and this part prints in something else")
     if run not in [f.name for f in printos.runs(project)] or type(n) is not int or not 0 <= n < len(parts.chosen(project, project / "runs" / run)["models"]):
         raise ValueError("That is not there any more. Look at the part again")
+    if not is_pla(printos.record(project / "runs" / run)["inputs"]["profile"]):  # as this version was sliced
+        raise ValueError("Only PLA is built in, and this version prints in something else")
     points = corners(name, run, n)
     number = lambda t: type(t) is int and 0 <= t < len(points) // 3
     if not isinstance(held, list) or not held or not all(map(number, held)):
         raise ValueError("Tap a place first")
     held = sorted(set(held))
     if spot is not None and not (isinstance(spot, list) and len(spot) == 2 and number(spot[0]) and isinstance(spot[1], list) and len(spot[1]) == 3
-                                 and all(type(v) in (int, float) and math.isfinite(v) for v in spot[1])):
+                                 and all(type(v) in (int, float) and -1e4 < v < 1e4 for v in spot[1])):
         raise ValueError("Tap where it is pushed")
-    full = filled(name, run) if spot else 1
-    key = hashlib.sha256(json.dumps([hashlib.sha256(parts.model(name, run, n)).hexdigest(), held, spot, full, CODE]).encode()).hexdigest()
+    thing, mine = one_body(points, held + ([spot[0]] if spot else []))
+    full = filled(name, run, stl.volume(thing)) if spot else 1
+    key = hashlib.sha256(json.dumps([name, run, hashlib.sha256(parts.model(name, run, n)).hexdigest(), held, spot, full, CODE]).encode()).hexdigest()
     path = path_of(key)
     if not path.is_file():
-        thing, mine = one_body(points, held + ([spot[0]] if spot else []))
         if not busy.acquire(timeout=60):
             raise ValueError("Another calculation is still running. Try again in a moment")
         try:
@@ -111,8 +117,8 @@ def keep(name, key, way):
         raise ValueError("That is not there any more. Work it out again")
     with gzip.open(path, "rt") as f:
         found = json.load(f)
-    if found["name"] != name or way not in (found.get("ways") or {}):
+    if found["name"] != name or not isinstance(way, str) or way not in (found.get("ways") or {}):
         raise ValueError("That belongs to another part")
     force, most, place = found["ways"][way]["breaks"], found["ways"][way]["most"], ", ".join(f"{v:.0f}" for v in found["spot"])
     parts.write(name, "strength", f"Tried in the app: {'pushed' if way == 'push' else 'pulled'} at ({place}) as it lies on the plate. It gives way between "
-                f"{force / 4.448:.1f} and {most / 4.448:.1f} lb ({force:.0f} and {most:.0f} N), {found['ways'][way]['where']}. Keep to a third of the lower one. An estimate for {found['full']:.0%} plastic", found["run"])
+                f"{math.floor(force / .4448) / 10:.1f} and {most / 4.448:.1f} lb ({math.floor(force)} and {most:.0f} N), {found['ways'][way]['where']}. Keep to a third of the lower one. An estimate for {found['full']:.0%} plastic", found["run"])
