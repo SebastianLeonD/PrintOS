@@ -258,13 +258,16 @@ def placements(corners, middle, points, heart):
 def as_printed(solid, printed):
     """How far the mesh of the printed body with this shape cuts corners, None if no body has it, or why that is not settled."""
     import numpy as np
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
     from OCP.BRepTools import BRepTools
-    skin, face = [], []
+    from OCP.gp import gp_Pnt
+    skin, face, faces = [], [], solid.faces()
     # All faces in one go and to a fixed distance. build123d's own tessellate takes the distance as a share of the size.
     BRepTools.Clean_s(solid.wrapped)
     BRepMesh_IncrementalMesh(solid.wrapped, 0.002, False, 0.2, True)
-    for n, one in enumerate(solid.faces()):
+    for n, one in enumerate(faces):
         spots, threes = one.tessellate(1)  # reads the mesh just made
         skin += [[tuple(spots[k]) for k in three] for three in threes]
         face += [n] * len(threes)
@@ -288,6 +291,13 @@ def as_printed(solid, printed):
         some = some[((point >= low[some] - within) & (point <= high[some] + within)).all(1)]
         return some, distances(point, skin[some])
 
+    def truly_on(point):
+        """The drawn faces this point lies on, asked of the kernel: slow, but `skin` cuts up to 0.01 mm inside a rounded corner."""
+        some, far = near(point, COARSE)
+        spot = BRepBuilderAPI_MakeVertex(gp_Pnt(*point.tolist())).Vertex()
+        return {n for n in set(face[some[far <= COARSE]].tolist())
+                if BRepExtrema_DistShapeShape(spot, faces[n].wrapped).Value() <= SAME}
+
     def fits(points, threes, turn, shift):
         laid = points @ turn.T + shift
         if any(np.linalg.norm(laid - corner, axis=1).min() > SAME for corner in corners):
@@ -295,12 +305,16 @@ def as_printed(solid, printed):
         on = []
         for point in laid:
             some, far = near(point, SAME)
-            on.append(set(face[some[far <= SAME]].tolist()))
+            on.append(set(face[some[far <= SAME]].tolist()) or truly_on(point))
             if not on[-1]:
                 return None
         # The wall of a hole that is only in the print has all its corners on drawn faces, but not on the same one.
-        if not all(on[a] & on[b] & on[c] for a, b, c in threes):
-            return None
+        for three in threes:
+            if not set.intersection(*(on[k] for k in three)):
+                for k in three:
+                    on[k] |= truly_on(laid[k])
+                if not set.intersection(*(on[k] for k in three)):
+                    return None
         edges = np.unique(np.sort(np.vstack([threes[:, [0, 1]], threes[:, [1, 2]], threes[:, [2, 0]]]), axis=1), axis=0)
         off = 0.0
         # The middles too: one triangle across the mouth of a hole has its corners and its edges on the drawn surface.

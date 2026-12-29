@@ -31,7 +31,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.
 - **Strength across layers is taken as 14 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
 
-- **A drawn part is recognised by its corners.** However coarse an STL is, its corners lie exactly on the drawn surface, so three of them give the pose and the rest prove the shape. Volume or size would miss a hole 0.1 mm wider.
+- **A drawn part is recognised by its corners.** However coarse an STL is, its corners lie exactly on the drawn surface, so three of them give the pose and the rest prove the shape. Volume or size would miss a hole 0.1 mm wider. The drawn surface is a fine mesh, for speed; a corner that misses it is measured against the exact surface, because the mesher does not keep its distance on every rounded corner.
 
 
 ## The app

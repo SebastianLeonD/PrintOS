@@ -240,8 +240,9 @@ class Command(test_project.Workbench):
 
 
 MATCHED = {"as drawn", "turned 90 degrees and moved", "askew", "second of two bodies", "in another file", "pin", "ball", "ring as drawn",
-           "cube", "hollow", "free form", "gear", "coarse gear", "hole with straight sides"}
-COARSE = {"coarse", "coarse pin", "large free form", "pin with a shallow flat printed"}  # matched, and said to be off by some
+           "cube", "hollow", "free form", "gear", "coarse gear", "hole with straight sides", "rounded corners", "rounded corners askew"}
+# Matched, and said to be off by some.
+COARSE = {"coarse", "rounded corners, coarse", "coarse pin", "large free form", "pin with a shallow flat printed"}
 UNSETTLED = {"ring moved": "too round", "ball 0.02 smaller": "too round", "opening in the STL": "opening"}
 
 

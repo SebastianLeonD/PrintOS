@@ -1,6 +1,10 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — App: a waiting message, a size typed on another device or a half written change could be lost
+- **Root cause:** a message was deleted when it was handed to the page, before the page had it. A form left open sent the newest state of the design instead of the one it showed. A change ended halfway left files of two versions, unmarked.
+- **Fix:** the page confirms what it got; a sheet acts on what it shows; a mark is written before a change and `mend` puts it back at the next start. Also: a part Claude is still making can't be changed by hand, and a minus sign before a number that was 0 is refused, not dropped. Found by a reviewer that had not written it, before the owner used it.
+
 ## 2026-12-29 — App: "An empty plate" while it was still reading the parts
 - **Root cause:** the first screen was drawn before anything was known. After each change of PrintOS that took about 12 seconds, because every remembered check was thrown away with any change in `core/`.
 - **Fix:** it says it is opening, and only a change in `core/check.py`, which stands alone, makes the checks run again.
@@ -8,6 +12,11 @@
 ## 2026-12-29 — The Mac window could not pick a file
 - **Root cause:** a WebKit window has no file picker unless the app gives it one, so a picture button does nothing there.
 - **Fix:** `runOpenPanelWith` in `PrintOS.swift`. Build the window again.
+
+## 2026-12-29 — `motion` did not recognise a hollow part with rounded inside corners
+- **Symptom:** "Nothing has the shape of box, lid", with an STL fresh from the same script.
+- **Root cause:** the drawn side of the comparison was wrong, not the print. The corners of the STL lay within 0.00001 mm of the drawn surface, but they were held against our own fine mesh of it. That was asked for at 0.002 mm, and where a fillet runs round a corner the mesher left it 0.0106 mm off, twice what is allowed.
+- **Fix:** a corner that misses the mesh is measured against the exact surface, to the same 0.005 mm. No limit was loosened.
 
 ## 2026-12-29 — On the phone and in the Mac window: "PrintOS is not running any more"
 - **Symptom:** the page opened, every request failed, though the server ran. In Chrome all was well.
@@ -59,14 +68,3 @@
 - **Symptom:** a 0.3 mm fin, 10 mm tall, got no plastic at all, and `ready` handed the file over.
 - **Root cause:** the check looked at what is printed, never at what is missing. The slicer drops anything thinner than a line without a word.
 - **Fix:** every piece of the model's surface must have plastic near it. Tried on 13 real slices without a false alarm, and on fins pointing up, sideways and flat.
-
-## 2026-12-29 — A download happened although downloads were off
-- **Symptom:** `cad run --with meshio` fetched a package and built a 681 MB environment with `UV_OFFLINE=1` set.
-- **Root cause:** the `cad` server does the downloading, and only the setting it was started with counts.
-- **Fix:** start it with `UV_OFFLINE=1 cad server start`. Tried with a script that names an unknown package: refused, network disabled. Without the server's setting, a script's own header can download too.
-
-## 2026-12-29 — The size check could pass a hole that was solid plastic
-- **Symptom:** "hole, 8 mm" passed inside a solid 8 mm block. A bar made of two touching bodies measured as one of them. Sizes written before the models blocked every command.
-- **Root cause:** only the number was compared, the nearest surface was taken as the end, and `load` wanted the model to exist already.
-- **Fix:** every measured point states `gap` or `plastic`, bodies are counted along the line, and sizes may come first. Found by a reviewer that had not written it.
-

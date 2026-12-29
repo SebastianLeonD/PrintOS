@@ -1,5 +1,15 @@
 # Older issues
 
+## 2026-12-29 — A download happened although downloads were off
+- **Symptom:** `cad run --with meshio` fetched a package and built a 681 MB environment with `UV_OFFLINE=1` set.
+- **Root cause:** the `cad` server does the downloading, and only the setting it was started with counts.
+- **Fix:** start it with `UV_OFFLINE=1 cad server start`. Tried with a script that names an unknown package: refused, network disabled. Without the server's setting, a script's own header can download too.
+
+## 2026-12-29 — The size check could pass a hole that was solid plastic
+- **Symptom:** "hole, 8 mm" passed inside a solid 8 mm block. A bar made of two touching bodies measured as one of them. Sizes written before the models blocked every command.
+- **Root cause:** only the number was compared, the nearest surface was taken as the end, and `load` wanted the model to exist already.
+- **Fix:** every measured point states `gap` or `plastic`, bodies are counted along the line, and sizes may come first. Found by a reviewer that had not written it.
+
 ## 2026-12-28 — Bambu Studio threw away our settings when it opened the file
 - **Symptom:** a checked file (4 walls, 20% infill, 13.7 g) became 2 walls, 15% and 9.7 g when sliced in the window.
 - **Root cause:** the command line leaves `different_settings_to_system` empty, and the window then returns to the preset's values. The checks read the file, never what the window makes of it.
