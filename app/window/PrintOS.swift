@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 
 // PrintOS in a window of its own. It starts the server, shows its page, and ends it when you quit.
+// Built with an address, it shows the PrintOS of another Mac instead and starts nothing.
 @main final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
     var window: NSWindow!, web: WKWebView!, home: URL?
     let server = Process(), keep = Pipe(), said = Pipe()
@@ -21,6 +22,7 @@ import WebKit
 
     func start() {
         web.loadHTMLString("<meta charset=utf-8><style>body{font:17px/1.5 'Avenir Next';background:#2b6152;color:#fff;display:grid;place-content:center;height:90vh;text-align:center}p{max-width:25rem;color:#dfeae4}h2{font:700 34px 'DIN Alternate'}</style><h2>Starting</h2><p>If macOS asks whether PrintOS may use your Documents folder, press Allow. Your designs are in there.</p>", baseURL: nil)
+        if let far = Bundle.main.object(forInfoDictionaryKey: "PrintOSAddress") as? String, let url = URL(string: far) { home = url; web.load(URLRequest(url: url, timeoutInterval: 12)); return }
         let info = Bundle.main.infoDictionary ?? [:], folder = info["PrintOSFolder"] as? String ?? ""
         server.executableURL = URL(fileURLWithPath: info["PrintOSPython"] as? String ?? "/usr/bin/python3")
         server.arguments = ["-m", "app", "--window"]; server.currentDirectoryURL = URL(fileURLWithPath: folder)
@@ -48,9 +50,14 @@ import WebKit
     // Only our own page is shown here; a link to anywhere else opens in the browser.
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
+        if url.scheme == "printos-again" { decisionHandler(.cancel); reload(); return }
         if url.absoluteString == "about:blank" || url.host == home?.host && url.port == home?.port { return decisionHandler(.allow) }
         if action.navigationType == .linkActivated, ["https", "http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
         decisionHandler(.cancel)
+    }
+    func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled || server.isRunning { return }
+        web.loadHTMLString("<meta charset=utf-8><style>body{font:17px/1.5 'Avenir Next';background:#2b6152;color:#fff;display:grid;place-content:center;justify-items:center;height:90vh;text-align:center}p{max-width:25rem;color:#dfeae4}h2{font:700 34px 'DIN Alternate'}a{background:#fff;color:#14302a;border-radius:8px;padding:10px 18px;font-weight:600;text-decoration:none}</style><h2>PrintOS does not answer</h2><p>Open PrintOS on the Mac your designs are on, turn on “On your phone” there, and check that Tailscale is on here.</p><a href='printos-again:'>Try again</a>", baseURL: nil)
     }
     func webViewWebContentProcessDidTerminate(_: WKWebView) { reload() }
 
