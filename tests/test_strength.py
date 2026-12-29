@@ -1,7 +1,10 @@
 """Layer strength against answers worked out by hand."""
+import base64
 import json
 import math
 import random
+import re
+import sys
 import unittest
 
 import test_project
@@ -33,10 +36,20 @@ DAT = """
 
          1   1  0.0E+00  0.0E+00  4.0E+00  0.0E+00  0.0E+00  0.0E+00
          1   2  0.0E+00  0.0E+00  2.0E+00  0.0E+00  0.0E+00  0.0E+00
+         1   3  0.0E+00  0.0E+00  2.0E+00  0.0E+00  0.0E+00  0.0E+00
+         1   4  0.0E+00  0.0E+00  2.0E+00  0.0E+00  0.0E+00  0.0E+00
          2   1  0.0E+00  0.0E+00  9.9E+01  0.0E+00  0.0E+00  0.0E+00
+         2   2  0.0E+00  0.0E+00  2.0E+00  0.0E+00  0.0E+00  0.0E+00
+         2   3  0.0E+00  0.0E+00  2.0E+00  0.0E+00  0.0E+00  0.0E+00
+         2   4  0.0E+00  0.0E+00  2.0E+00  0.0E+00  0.0E+00  0.0E+00
+
+ total force (fx,fy,fz) for set NHELD and time  0.1000000E+01
+
+         5  5.0E+00  5.0E+00  5.0E+00
 """
 FAKE_CAD = """#!/bin/sh
-if [ "$1" = step ]; then mkdir -p "$7"; cp "{d}/deck" "$7/ccx.inp"; exit 1; fi
+if [ "$4" = --json ]; then cat "{d}/faces"; exit 0; fi
+if [ "$1" = step ]; then echo "$5" > "{d}/study"; mkdir -p "$7"; cp "{d}/deck" "$7/ccx.inp"; cp "{d}/result" "$7/result.json"; exit ${CODE:-1}; fi
 cp "{d}/dat" ccx.dat
 """
 
@@ -55,6 +68,12 @@ class Layers(unittest.TestCase):
         self.assertAlmostEqual(across((0, 0, -50, 0, 2, 0), (0, 0, 1)), 2 * math.sqrt(3))
         self.assertAlmostEqual(along((0, 0, 0, 2, 0, 0)), 2 * math.sqrt(3))
         self.assertEqual(along((7, 7, 7, 0, 0, 0)), 0)
+        # Two shears at once: 3 * (1 + 4 + 9) = 42. Pull 1, 0, 0 along X with shears 2 and 3 on that plane: 1 + 3 * 13 = 40.
+        self.assertAlmostEqual(along((0, 0, 0, 1, 2, 3)), math.sqrt(42))
+        self.assertAlmostEqual(across((1, 0, 0, 2, 3, 99), (1, 0, 0)), math.sqrt(40))
+        self.assertAlmostEqual(across((9, 1, 9, 2, 99, 3), (0, 1, 0)), math.sqrt(40))
+        # Half way between Y and Z only the shear between them acts there as pure pull.
+        self.assertAlmostEqual(across((0, 0, 0, 0, 0, 5), (0, math.sqrt(.5), math.sqrt(.5))), 5)
 
     def test_up_is_the_side_that_ends_on_top(self):
         # Turned 90 about X, the model's Y points up. Turned 90 about Y, its X points down.
@@ -74,6 +93,11 @@ class Command(test_project.Workbench):
         super().setUp()
         (self.root / "deck").write_text(DECK)
         (self.root / "dat").write_text(DAT)
+        (self.root / "faces").write_text(json.dumps({"faces": [
+            {"ref": "clip/face 1", "center_mm": [0, 0, 0], "hint": "plane, normal -Z", "area_mm2": 9},
+            {"ref": "clip/face 2", "center_mm": [0, 0, 9], "hint": "plane, normal +Z", "area_mm2": 9}]}))
+        (self.root / "result").write_text(json.dumps({"measurements": {"a": 1}, "findings": [
+            {"code": "large_displacement", "message": "It moves a lot"}, {"code": "yields", "message": "hidden"}]}))
         cad = self.root / "bin/cad"
         cad.parent.mkdir()
         cad.write_text(FAKE_CAD.replace("{d}", str(self.root)))
@@ -82,8 +106,12 @@ class Command(test_project.Workbench):
 
     def ready_to_test(self, **changes):
         self.start(**changes)
-        for name in ("clip.step", "load.json"):
-            (self.p / "inputs" / name).write_text("{}")
+        # the design script writes both files, as a real one does
+        (self.p / "inputs/make.py").write_text(
+            "import base64\nopen('clip.step', 'w').write('x')\n"
+            f"open('clip.stl', 'wb').write(base64.b64decode({base64.b64encode((self.p / 'inputs/clip.stl').read_bytes())!r}))\n")
+        self.config(build=[sys.executable, "make.py"])
+        (self.p / "inputs/load.json").write_text(json.dumps({"fixtures": [{"faces": ["at 0,0.5,0"]}], "loads": [{"faces": ["at 0,0,8", "kept"]}]}))
         self.run_("slice", "--why", "x")
 
     def test_strength_of_each_pose(self):
@@ -92,10 +120,50 @@ class Command(test_project.Workbench):
         # 4 MPa: upright 16 / 4 between layers, lying down 37 / 4 in the plastic. The 99 sits on a held face.
         self.assertRegex(said, r"(?m)^0,0,0 +4\.0  between layers, 4\.0 MPa near \(2, 2, 2\)  <- now$")
         self.assertRegex(said, r"(?m)^90,0,0 +9\.2  in the plastic")
+        self.assertEqual(json.loads((self.root / "study").read_text()),
+                         {"fixtures": [{"faces": ["clip/face 1"]}], "loads": [{"faces": ["clip/face 2", "kept"]}]})
+        self.assertIn("at 0,0,8: plane, normal +Z, 9 mm2", said)
+        self.assertIn("reads up to 99.0 MPa", said)
+        self.assertIn("It moves a lot", said)
+        self.assertNotIn("hidden", said)
         self.assertIn("strength run-0001: 4.0 times what load.json needs", self.page())
         self.assertEqual(list(self.p.glob("runs/*/strength/ccx.*")), [])
         self.assertRegex(self.run_("strength", "clip.step", "load.json", "--limits=40,2", PATH=self.path), r"0,0,0 +0\.5  between")
         self.run_("status")
+
+    def test_just_under_three_does_not_read_as_three(self):
+        (self.root / "dat").write_text(DAT.replace("4.0E+00", "5.4E+00"))  # 16 / 5.4 = 2.963
+        self.ready_to_test()
+        self.assertRegex(self.run_("strength", "clip.step", "load.json", PATH=self.path), r"(?m)^0,0,0 +2\.9 ")
+        self.assertIn("2.9 times", self.page())
+
+    def test_a_partial_answer_is_no_answer(self):
+        self.ready_to_test()
+        rows = DAT.splitlines(keepends=True)
+        cut = next(i for i, r in enumerate(rows) if r.startswith("         1   2"))
+        for name, dat, said in (("stopped early", "".join(rows[:cut]), "incomplete"), ("not a number", DAT.replace("9.9E+01", "NaN"), "incomplete"),
+                                ("no stress", re.sub(r"[249]\.[09]E\+0[01]", "0.0E+00", DAT), "no stress")):
+            with self.subTest(name):
+                (self.root / "dat").write_text(dat)
+                self.assertIn(said, self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
+        (self.root / "dat").write_text(DAT)
+        self.assertIn("could not solve", self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path, CODE="2"))
+        (self.root / "result").write_text("{}")
+        self.assertIn("could not solve", self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
+        self.assertNotIn("times what", self.page())
+
+    def test_an_old_step_file_cannot_stand_in(self):
+        self.ready_to_test()
+        (self.p / "inputs/clip.step").write_text("old")
+        self.run_("slice", "--why", "x")
+        self.assertIn("old one could be tested", self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
+
+    def test_a_face_that_moved_far_is_not_guessed(self):
+        self.ready_to_test()
+        for place, said in (("at 0,0,13", "No face has its centre"), ("at 0,0", "three numbers")):
+            (self.p / "inputs/load.json").write_text(json.dumps({"loads": [{"faces": [place]}]}))
+            self.run_("slice", "--why", "x")
+            self.assertIn(said, self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
 
     def test_strength_refusals(self):
         self.ready_to_test()
@@ -103,8 +171,8 @@ class Command(test_project.Workbench):
         for args, said in ((["gone.step", "load.json"], "gone.step is not in"), (["../run.json", "load.json"], "run.json is not in"),
                            (["clip.step", "load.json", "--limits=5"], "two strengths"), (["clip.step", "load.json", "--limits=5,0"], "two strengths")):
             self.assertIn(said, self.run_("strength", *args, ok=False, PATH=self.path))
-        (self.root / "bin/cad").write_text("#!/bin/sh\necho no such face\nexit 2\n")
-        self.assertIn("no such face", self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
+        (self.root / "bin/cad").write_text("#!/bin/sh\necho no such part\nexit 2\n")
+        self.assertIn("no such part", self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
         (self.p / "inputs/load.json").write_text(json.dumps({"new": 1}))
         self.assertIn("Slice again", self.run_("strength", "clip.step", "load.json", ok=False, PATH=self.path))
 

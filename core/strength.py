@@ -14,6 +14,28 @@ PLA = (37, 16)
 NEAR = 2.0  # mm: a held face is infinitely stiff in the model, which makes false peaks right beside it
 
 
+def name_faces(study, faces):
+    """Replace every "at X,Y,Z" in a study by the face whose centre is there. Names change with the shape, places hardly do."""
+    said = []
+
+    def find(wanted):
+        if not isinstance(wanted, str) or not wanted.startswith("at "):
+            return wanted
+        place = [float(v) for v in wanted[3:].split(",")]
+        if len(place) != 3:
+            raise ValueError(f"{wanted!r} needs three numbers, such as \"at 30,-46,10\"")
+        face = min(faces, key=lambda f: math.dist(place, f["center_mm"]))
+        if math.dist(place, face["center_mm"]) > 3:
+            raise ValueError(f"No face has its centre within 3 mm of {wanted[3:]}. The nearest is at {face['center_mm']}, {face['hint']}")
+        said.append(f"{wanted}: {face['hint']}, {face['area_mm2']:.0f} mm2")
+        return face["ref"]
+    for part in ("fixtures", "loads", "checks"):
+        for entry in study.get(part, []):
+            if "faces" in entry:
+                entry["faces"] = [find(f) for f in entry["faces"]]
+    return said
+
+
 def deck(path):
     """Corner nodes, elements and held nodes from the solver's input."""
     nodes, elements, held, section = {}, {}, set(), ""
@@ -63,7 +85,10 @@ def along(s):
 
 
 def compare(folder, poses, limits):
-    """For each pose: (times stronger than the load needs, 'between layers' or 'in the plastic', MPa, place)."""
+    """For each pose: (times stronger than the load needs, 'between layers' or 'in the plastic', MPa, place).
+
+    Also the highest stress left out beside the held faces.
+    """
     nodes, elements, held = deck(folder / "ccx.inp")
     middle = {e: tuple(sum(nodes[c][i] for c in corners) / 4 for i in range(3)) for e, corners in elements.items()}
     grid = {}
@@ -75,9 +100,15 @@ def compare(folder, poses, limits):
         return any(math.dist(p, q) < NEAR for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1)
                    for q in grid.get((x + a, y + b, z + c), ()))
     skipped = {e for e, p in middle.items() if beside_held(p) or held.intersection(elements[e])}
-    points = [(e, s) for e, s in stresses(folder / "ccx.dat") if e not in skipped]
-    if not points:
-        raise ValueError("The solution holds no stress away from the held faces")
+    everything = list(stresses(folder / "ccx.dat"))
+    # Every element is worked out at four points. Fewer means the solver stopped early, perhaps before the worst one.
+    if sorted(e for e, _ in everything) != sorted(e for e in elements for _ in range(4)) or not all(
+            len(s) == 6 and all(map(math.isfinite, s)) for _, s in everything):
+        raise ValueError("The solver's answer is incomplete")
+    points = [(e, s) for e, s in everything if e not in skipped]
+    if not any(along(s) for _, s in points):
+        raise ValueError("The solution holds no stress away from the held faces. Check where the study holds and pushes")
+    beside = max((along(s) for e, s in everything if e in skipped), default=0)
     worst = max(points, key=lambda p: along(p[1]))
     results = []
     for pose in poses:
@@ -87,4 +118,4 @@ def compare(folder, poses, limits):
         times, limit, stress, where, element = min(((limit / stress if stress else math.inf), limit, stress, where, element)
                                                    for limit, stress, where, element in answers)
         results.append((pose, times, where, stress, tuple(round(v) for v in middle[element])))
-    return results
+    return results, beside

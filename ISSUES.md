@@ -1,6 +1,15 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-28 — The strength test could give an answer it had no right to
+- **Symptom:** an old STEP file, a failed solve or half a solution still produced a strength, and 2.96 was shown as 3.0.
+- **Root cause:** only the existence of the solver's files was checked.
+- **Fix:** the STEP must come from the design script, the solution must be complete, and numbers round down.
+
+## 2026-12-28 — A saved strength test broke after every design change
+- **Root cause:** text-to-cad's face names change with the shape.
+- **Fix:** studies name faces by where their centre is, `"at X,Y,Z"`, and the command prints which face it found.
+
 ## 2026-12-28 — Parts that start in mid-air passed
 - **Symptom:** a hanging pin, cone and ball were sliced without support and passed.
 - **Root cause:** only long unsupported lines counted. The first ring is short, and later layers rest on it.

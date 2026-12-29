@@ -355,26 +355,40 @@ def test_strength(project, config, step, study, limits):
     for file in files:
         if not file.is_relative_to(source) or not file.is_file():
             raise ValueError(f"{file.name} is not in {source}. The design script must write the STEP, and the study goes in inputs/")
+    if config["build"] and (project / "inputs" / step).exists():
+        raise ValueError(f"inputs/ holds a {step}, so an old one could be tested. Delete it and let the design script write it")
+    listed = subprocess.run(["cad", "step", "solve", files[0], "--json"], capture_output=True, text=True, timeout=300)
+    if listed.returncode:
+        raise ValueError("text-to-cad could not read this:\n" + (listed.stdout + listed.stderr).strip()[-900:])
+    wanted = read(files[1])
+    print("\n".join(strength.name_faces(wanted, json.loads(listed.stdout)["faces"])))
     out = folder / "strength"
     shutil.rmtree(out, ignore_errors=True)
-    solve = subprocess.run(["cad", "step", "solve", files[0], "--study", files[1], "--out", out, "--deck"],
+    solve = subprocess.run(["cad", "step", "solve", files[0], "--study", json.dumps(wanted), "--out", out, "--deck"],
                            capture_output=True, text=True, timeout=900)
-    if not (out / "ccx.inp").is_file():
-        raise ValueError("text-to-cad could not solve this:\n" + (solve.stdout + solve.stderr).strip()[-900:])
+    result = read(out / "result.json") if (out / "result.json").is_file() else {}
     # It exits 1 when the part breaks on paper, with a full solution all the same.
+    if solve.returncode not in (0, 1) or not result.get("measurements") or not (out / "ccx.inp").is_file():
+        raise ValueError("text-to-cad could not solve this:\n" + (solve.stdout + solve.stderr).strip()[-900:])
     subprocess.run(["cad", "run", "ccx", "-i", "ccx"], cwd=out, capture_output=True, timeout=900, check=True)
     now = tuple(config["rotate"])
-    results = strength.compare(out, dict.fromkeys([now, *POSES]), limits)
+    results, beside = strength.compare(out, dict.fromkeys([now, *POSES]), limits)
     for path in out.glob("ccx.*"):
         path.unlink()  # tens of megabytes, and made again in seconds
     print(f"{'rotate x,y,z':<16}{'times stronger':>15}  gives way first")
     for pose, times, where, stress, place in results:
+        times = math.floor(times * 10) / 10  # 2.96 must not read as 3
         print(f"{','.join(map(str, pose)):<16}{times:>15.1f}  {where}, {stress:.1f} MPa near {place}" + ("  <- now" if pose == now else ""))
     _, times, where, stress, place = results[0]
+    times = math.floor(times * 10) / 10
+    for finding in result.get("findings", []):
+        if finding["code"] not in ("yields", "low_margin", "peak_at_fixture"):  # said better by the table and the line below
+            print(f"text-to-cad: {finding['message']}")
     log(project, kind="strength", run=folder.name,
         text=f"{times:.1f} times what {study} needs as it prints now; gives way first {where} near {place}")
     print(f"Pictures are in {out}. Aim for 3 or more. This assumes solid plastic and one steady push: thin walls, low infill, "
-          "drops, heat and months of load all lower it. The 2 mm beside a held face is left out, so look there yourself.")
+          f"drops, heat and months of load all lower it. Right beside the held faces the model reads up to {beside:.1f} MPa. "
+          "That is usually false and is left out, but look there in stress.png.")
 
 
 def search(words):
