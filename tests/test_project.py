@@ -84,7 +84,11 @@ class Project(Workbench):
     def test_slice_then_ready(self):
         self.start()
         self.assertIn("Checks passed", self.run_("slice", "--why", "first try"))
-        self.assertIn("Nothing was sent to the printer", self.run_("ready", self.target))
+        said = self.run_("ready", self.target)
+        for text in ("Nothing was sent to the printer", "Never run on this version: strength, motion"):
+            self.assertIn(text, said)
+        self.assertNotIn("Nobody has recorded", said)
+        self.assertIn("Nobody has recorded how run-0001 printed", self.run_("status"))
         self.assertEqual(self.target.read_bytes(), (self.p / "runs/run-0001/slice.3mf").read_bytes())
         for text in ("Make a clip", "Checks passed", "first try", "10 min, 10.0 g", "wall_loops 6", "preview.png", "01 Clip.3mf"):
             self.assertIn(text, self.page())
@@ -151,7 +155,9 @@ class Project(Workbench):
                 self.start()
                 self.run_("slice", "--why", "x")
                 change()
-                self.assertIn("Slice again", self.run_("status", ok=False))
+                said = self.run_("status", ok=False)
+                self.assertIn("Slice again", said)
+                self.assertEqual({"model": "(clip.stl)", "new file": "(make.py)"}.get(name, "after this slice. ") in said, name != "sliced file", said)
                 self.assertIn("Slice again", self.run_("ready", self.target, "--override", "please", ok=False))
                 self.run_("slice", "--why", "again")
 
@@ -320,6 +326,13 @@ class Project(Workbench):
         with mock.patch.object(printos.shutil, "copyfile", slow_copy), self.assertRaises(ValueError):
             printos.main(["ready", str(self.p), str(self.target)])
         self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_a_record_that_cannot_be_written_leaves_nothing_behind(self):
+        (self.root / "taken").mkdir()
+        before = sorted(self.root.iterdir())
+        with self.assertRaises(OSError):
+            printos.save(self.root / "taken", "text")
+        self.assertEqual(sorted(self.root.iterdir()), before)
 
     def test_a_new_slice_waits_until_a_handover_is_finished(self):
         self.start()

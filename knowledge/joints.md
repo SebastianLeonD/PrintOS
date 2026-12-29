@@ -10,6 +10,12 @@ Clearances and magnet holes: [fits.md](fits.md). Threads, screws and inserts: [t
 - Will the hook survive, and how hard does it push: `clip` command, [clips.md](clips.md).
 - Print the beam flat, layers along it [ORI]. Fillet the root; add walls or infill there [INF]
 
+## C clip that grips a round pole, handle, pipe or tube
+- Two arms with a round knob at each tip, open to the front. For the `clip` command, lead and catch angle are not drawn but follow from the circles:
+  cos(angle) = (half the mouth + knob radius) / (pole radius + knob radius). The overlap is (pole width - mouth) / 2 for each arm. Our own geometry.
+- Let the pole lie loose, 0.2 mm per side, and rest its weight on something, such as a broom's head on the arms. PLA goes slack under a steady squeeze ([strength.md](strength.md), creep).
+- Not printed yet. Friction of PLA on wood, metal or lacquer: no source found, and `clip` assumes PLA on PLA, so treat its forces as a wide guess.
+
 ## Dovetail / sliding joint
 - Start 0.5 mm tolerance (per side or total not stated) [INT], then coupon (fits.md).
 - Flank angle: no source found, test it. Keep flanks within your overhang limit (orientation.md).

@@ -76,6 +76,7 @@ class ChooseCad(test_project.Workbench):
         inside = str(printos.ROOT / "out.png")
         (self.root / "ink.json").write_text("{}")
         for words in (["run", "core/clip.py"], ["model", "snapshot", "id", inside], ["model", "export", "id", f"--out={inside}"],
+                      ["model", "export", "id", f"--out=../{printos.ROOT.name}/load"], ["model", "export", "id", f"../{printos.ROOT.name}/load"],
                       ["model", "snapshot", "id", inside, "--annotation", str(self.root / "ink.json")],
                       ["model", "solve", "id", "--out", str(printos.ROOT / "result")], ["model", "snapshot", "id", str(printos.ROOT)]):
             with self.subTest(words), mock.patch.dict(os.environ, self.env), self.assertRaisesRegex(ValueError, "which is public"):
@@ -90,6 +91,7 @@ class ChooseCad(test_project.Workbench):
                 self.assertIn(private, self.err)
         near = str((printos.ROOT / "../x.stl").resolve())  # typed from here, so it must mean the same place from there
         self.assertEqual(self.where("model", "export", "id", "../x.stl")[0], f"model export id {near}")
+        self.assertEqual(self.where("model", "export", "id", "--out=../x.stl", "--fine")[0], f"model export id --out={near} --fine")
 
     def test_a_design_builds_beside_its_project(self):
         # What it writes by a bare name goes to view/, because a file in inputs/ would count as a change to the design.

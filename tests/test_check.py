@@ -127,6 +127,13 @@ class Toolpath(unittest.TestCase):
                 with self.subTest(step=step, shift=shift):
                     self.assertAlmostEqual(toolpath(code.splitlines())[1]["steep"][0], wanted, delta=0.4)
 
+    def test_a_second_wall_beside_it_does_not_hide_the_lean(self):
+        for beside in (0.38, 0.42, 0.45):  # closer together than a cell, and a little more
+            code = "".join(f"; Z_HEIGHT: {0.2 * (n + 1):.2f}\n" + "".join(
+                f"; FEATURE: {kind} wall\nG1 X10 Y{10 + 0.6 * n - off:.3f}\nG1 X20 Y{10 + 0.6 * n - off:.3f} E1\n"
+                for kind, off in (("Outer", 0), ("Inner", beside))) for n in range(13))
+            self.assertAlmostEqual(toolpath(code.splitlines())[1]["steep"][0], 12 * 0.6, delta=0.01)
+
     def test_leaning_starts_again_on_firm_ground(self):
         # 5 layers out, one straight up, 5 out: never more than 4 or 5 steps in a row.
         code, y = "", 0
@@ -289,6 +296,18 @@ class File(unittest.TestCase):
             pieces = list(surface([("sliver", corners)]))
             self.assertAlmostEqual(sum(p[1] for p in pieces), 10, places=6)
             self.assertAlmostEqual(sum(p[1] for p in pieces if p[2][2] > 10), 2.5, delta=0.5)  # rows are 1 mm apart
+
+    def test_equal_sides_do_not_matter_either(self):
+        # Astra's wedge: two sides of its small triangles are equal, so the order of corners used to decide.
+        p = [(x, y, z) for y in (0, 7) for x, z in ((9.91, 0), (16.91, 0), (16.91, 1.4))]
+        made = {(x, y, z) for x in range(22, 35) for y in range(15) for z in range(round(0.2 * (x - 20)) + 1)}
+        found = []
+        for r in range(3):
+            mesh = [("w", [p[int(i)] for i in face[r:] + face[:r]]) for face in "012 543 034 041 145 152 253 230".split()]
+            with mock.patch("core.check.on_plate", return_value=mesh):
+                found.append(left_out(None, made))
+        self.assertEqual(found[0], found[1])
+        self.assertEqual(found[0], found[2])
 
     def test_harmless_edges_do_not_add_up_but_a_missing_wall_counts(self):
         # Nothing at all is printed here, so every face is bare.

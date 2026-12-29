@@ -95,7 +95,7 @@ def on_plate(z):
 def surface(shapes):
     """The skin of the models, as (name, area, place, direction outwards) for each piece of about 1 mm."""
     for name, corners in shapes:
-        a, b, c = min((corners[i:] + corners[:i] for i in range(3)), key=lambda t: math.dist(t[0], t[1]))  # shortest side first
+        a, b, c = min((corners[i:] + corners[:i] for i in range(3)), key=lambda t: (round(math.dist(t[0], t[1]), 6), sorted(t[:2])))  # shortest side first
         u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
         out = u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
         twice = math.hypot(*out)
@@ -185,8 +185,7 @@ def toolpath(lines):
             for least, a, b in near:
                 if least > nearest + CELL:  # the line from a point can come a cell nearer than the point
                     break
-                if (i + a, j + b) in cells:
-                    qx, qy, before, *ends = cells[i + a, j + b]
+                for qx, qy, before, *ends in cells.get((i + a, j + b), ()):
                     away = math.hypot(qx - px, qy - py)
                     if away <= HOLD + CELL and away > allowed:  # points lie up to a cell apart, so look along the line between them too
                         away = min([away, *(to_line(px, py, qx, qy, end) for end in ends if end)])
@@ -237,7 +236,8 @@ def toolpath(lines):
                     kept = [px, py, lean if lean and "wall" in kind else 0 if part else None, last[:2] if last else (x, y), None]
                     if last:
                         last[4] = px, py
-                    here[round(px / CELL), round(py / CELL)] = last = kept
+                    here.setdefault((round(px / CELL), round(py / CELL)), []).append(kept)  # all of them: walls lie closer than a cell
+                    last = kept
                     if part:
                         made.add(spot(px, py, z))
                         if lean and "wall" in kind and lean > worst["steep"][0]:

@@ -141,7 +141,8 @@ class Command(test_project.Workbench):
         self.assertIn("It moves a lot", said)
         self.assertNotIn("hidden", said)
         self.assertIn("strength run-0001: 3.5 times what load.json needs", self.page())
-        self.assertEqual(list(self.p.glob("runs/*/strength/ccx.*")), [])
+        self.assertEqual(list(self.p.glob("runs/*/strength/load/ccx.*")), [])
+        self.assertTrue(list(self.p.glob("runs/*/strength/load/result.json")))
         self.assertRegex(self.run_("strength", "clip.step", "load.json", "--limits=40,2", PATH=self.path), r"0,0,0 +0\.5  between")
         self.run_("status")
 

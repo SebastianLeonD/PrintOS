@@ -80,7 +80,10 @@ def save(path, data):
     data = data if isinstance(data, str) else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf8", delete=False) as f:
         f.write(data)
-    Path(f.name).replace(path)
+    try:
+        Path(f.name).replace(path)
+    finally:
+        Path(f.name).unlink(missing_ok=True)
 
 
 def digest(path):
@@ -304,7 +307,9 @@ def status(project, config):
     except (OSError, ValueError, KeyError) as exc:
         return folder, [f"project.json has a mistake: {exc}"], []
     if run["inputs"] != now:
-        return folder, ["The design or settings changed after this slice. Slice again"], []
+        was, files = run["inputs"], now["files"]
+        changed = sorted(n for n in {*was["files"], *files} if was["files"].get(n) != files.get(n))
+        return folder, ["The design or settings changed after this slice" + (f" ({', '.join(changed)})" if changed else "") + ". Slice again"], []
     _, want = slicer.configure(profile(config), config["settings"])
     return folder, [], check(plate, want, len(config["models"]))[0]
 
@@ -405,6 +410,9 @@ def ready(project, config, target, reason):
     log(project, kind="ready", run=folder.name, text=target.name)
     print(f"Copied to {target}. Nothing was sent to the printer.")
     print("\n".join(summary(record(folder))))
+    done = {event["kind"] for event in history(project) if event.get("run") == folder.name}
+    if left := [name for name in ("strength", "motion") if name not in done]:
+        print(f"Never run on this version: {', '.join(left)}. Fine only if nothing carries weight or moves. Snap hooks need clip")
     print(f"Show the owner {folder / 'preview.png'}. After it prints, ask how it came out and record it with note --result.")
 
 
@@ -462,7 +470,7 @@ def test_strength(project, config, step, study, limits):
         raise ValueError("text-to-cad could not read this:\n" + (listed.stdout + listed.stderr).strip()[-900:])
     wanted = read(files[1])
     print("\n".join(strength.name_faces(wanted, json.loads(listed.stdout)["faces"])))
-    kept = folder / "strength"
+    kept = folder / "strength" / Path(study).stem  # one for each load, so a second does not wipe out the first
     scratch = TemporaryDirectory(dir=folder)  # its own folder, or two tests at once could read each other's answer
     out = Path(scratch.name) / "strength"
     solve = subprocess.run(["cad", "step", "solve", files[0], "--study", json.dumps(wanted), "--out", out, "--deck"],
@@ -619,10 +627,11 @@ def outside(words):
     """The words for cad and a folder to run it in, so that nothing it writes lands in PrintOS. The words were typed in PrintOS."""
     moved, files = [], []
     for word in words:
+        option, equals, value = word.partition("=") if word.startswith("-") else ("", "", word)
         # os.path takes any text, such as a study written out in full. A folder such as "." stays as it is: it means the new one.
-        if os.path.isfile(word) or word.startswith(".."):
-            word = str(Path(word).resolve())
-        path = Path(word.partition("=")[2] if word.startswith("-") and "=" in word else word)
+        if os.path.isfile(value) or value.startswith(".."):
+            value = str(Path(value).resolve())
+        word, path = option + equals + value, Path(value)
         if path.is_absolute() and path.resolve().is_relative_to(ROOT):
             raise ValueError("Keep designs outside the PrintOS folder, which is public. Give full paths, of the script and of what it writes")
         files += [path] if os.path.isfile(path) and path.is_absolute() else []
@@ -697,7 +706,7 @@ def main(argv=None):
             print(f"Checks passed for {folder.name}. Look at {folder / 'preview.png'} too: "
                   "checks cannot tell whether it is the object the owner wanted.")
     printed, answered = handed_over(project)
-    if args.command != "note" and not answered:
+    if args.command not in ("note", "ready") and not answered:
         print(f"Nobody has recorded how {printed} printed. Ask the owner, then use note --result.")
     if failed:
         raise ValueError("NOT ready to print:\n" + "\n".join(failed))

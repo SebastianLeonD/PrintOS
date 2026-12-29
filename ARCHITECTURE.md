@@ -32,6 +32,8 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 ## Known limits
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
 - `motion` accepts a part only if a body in the STL has its shape: every corner of the mesh within 0.005 mm of the drawn surface, every drawn corner in the mesh, each triangle on one drawn face, flats at most 0.2 mm off a curve. So a flat under 0.2 mm on a round printed part passes, with a remark. A same shape whose edges are split differently, a bare ring that was moved, and bodies that touch in the STL are refused. It does not count parts, nor notice that bodies overlap in the STL.
+- `ready` cannot know that a part carries weight or snaps, so it only says which tests were never run. One trivial size satisfies it.
+- `motion` can miss a hole under about 1 mm that is printed shut: a flat may lie 0.2 mm off a curve, and such a hole is hardly wider.
 - A design script can write anywhere its owner can; nothing fences it in.
 - A wall that leans too far but has an upright step every few millimetres starts the count again, and passes.
 - An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.
