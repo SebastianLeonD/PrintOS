@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 from zipfile import ZipFile
 
-from core.check import check, left_out, on_plate, same, spot, surface, toolpath
+from core.check import check, left_out, on_plate, same, spot, surface, to_line, toolpath
 from fake_studio import BAR, GOOD, STAY, shapes, write
 
 BASE = "; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X10 Y0 E1\n"
@@ -109,6 +109,13 @@ class Toolpath(unittest.TestCase):
                 self.assertAlmostEqual(self.leaning(step, height)[0], wanted, delta=0.01)
         length, x, y, z, kind = self.leaning(0.8)
         self.assertEqual((y, z, kind), (7, 2.0, "Outer wall"))
+
+    def test_distance_to_a_line(self):
+        # From (1, 1) to (4, 5), 5 long: beside its middle, beyond either end, on it, and a line without length.
+        for point, away in (((2.5 - 4, 3 + 3), 5), ((-2, -3), 5), ((7, 9), 5), ((2.5, 3), 0), ((1, 1), 0)):
+            self.assertAlmostEqual(to_line(*point, 1, 1, (4, 5)), away)
+            self.assertAlmostEqual(to_line(*point, 4, 5, (1, 1)), away)
+        self.assertEqual(to_line(3, 4, 0, 0, (0, 0)), 5)
 
     def test_thin_layers_hide_no_lean(self):
         # Points on a line lie up to 0.4 mm apart; that must neither count as leaning nor excuse it.

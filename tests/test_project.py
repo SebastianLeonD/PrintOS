@@ -279,6 +279,9 @@ class Project(Workbench):
         self.run_("ready", self.target)
         self.assertEqual(len(list((self.p / "replaced").iterdir())), 1)
         self.assertEqual([f.name for f in self.dest.iterdir()], [self.target.name])
+        self.target.write_bytes(b"another print")
+        self.run_("ready", self.target)
+        self.assertEqual(sorted(f.read_bytes() for f in (self.p / "replaced").iterdir()), [b"another print", b"older print"])
 
     def test_a_damaged_copy_is_not_handed_over(self):
         self.start()
@@ -529,6 +532,7 @@ class Sizes(Workbench):
                       {"within": -1}, {"within": 20.1}, {"what": None}, {"tolerance": 1}):
             with self.subTest(wrong):
                 self.assertIn("sizes in project.json must be", self.ask(good | wrong, ok=False))
+        self.ask(good | {"within": 20})
         self.assertIn("there is no gone.stl", self.ask(good | dict(model="gone.stl"), ok=False))
         self.config(sizes="40", models=[])
         self.assertIn("sizes in project.json must be", self.run_("slice", "--why", "x", ok=False))
