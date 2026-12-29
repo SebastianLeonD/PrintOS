@@ -11,7 +11,9 @@ Upright 8 mm pin in upright holes 10 mm deep, 0.2 mm layers, 4 walls, no hole co
 - Sliding, close: 0.15 mm per side slides and scrapes all round.
 - Moving freely: 0.20 mm per side, already loose. 0.30 and more visibly wobbles.
 - The plate end of the 0.05 mm hole was clearly tighter than the top, even with a 0.8 mm flare. Give mating edges at the plate extra room, and try fits from both ends.
-- Not covered: holes lying on their side, parts printed together, snap fits, other filament. Use the values below for those.
+- Holes lying on their side, same pin, 10 mm deep: 0.10 mm per side goes in and out with very little force, 0.15 slides freely, 0.20 and 0.30 show a gap. So use the upright numbers there too, or one step tighter.
+  Their top edge comes out slightly chipped. Where it shows or guides something, make the top a point (teardrop).
+- Hinges and clips printed on this printer: [joints.md](joints.md). Not covered: other filament, other sizes.
 
 ## Starting values (FDM)
 - Press fit, printed to printed: no source found, test it. Coupon 0.0 to 0.15 mm per side.

@@ -2,6 +2,9 @@
 Use when: designing snap fits, dovetails, hinges, threads, inserts, magnets, axles or gears.
 Clearances and magnet holes: [fits.md](fits.md).
 ## Snap fit
+- Measured, one A1, white PLA, two arms 12 x 1.2 x 5 mm lying flat, 0.15 mm play, both faces sloped (catch 45 degrees): hooks of 0.5, 0.8 and 1.2 mm
+  all click in, none was reported cracked, and all come out by hand. 0.5 lets go at a very slight pull, 0.8 a little later, 1.2 needs a firm pull.
+  Use that slope for lids that open often, with a hook of 0.8 to 1.2 mm. To stay shut, make the catch face steeper, not the hook bigger: 1.2 is already near what PLA takes.
 - 0.5 mm clearance for FDM (per side or total not stated); beam 1 mm+ thick at the root,
   hook overlap 1 mm+, width 5 mm+ [SNAP]
 - Will the hook survive, and how hard does it push: `clip` command, [clips.md](clips.md).
@@ -12,6 +15,9 @@ Clearances and magnet holes: [fits.md](fits.md).
 - Flank angle: no source found, test it. Keep flanks within your overhang limit (orientation.md).
 
 ## Hinges
+- Measured, one A1, white PLA, printed in one piece lying flat, 8 mm barrel on 45 degree cones, more room at the plate (gap + 0.6 mm):
+  0.2 mm all round was stuck, broke loose by hand, then stays at any angle (a lid that holds itself open). 0.3 and 0.4 mm swing freely and drop. All turned both ways.
+  One print each. How long the 0.2 mm one keeps its grip is not known.
 - Print-in-place: 0.3 to 0.5 mm per side [PMOD][JLC]; gap needed in XY and in Z [JLC].
 - Living hinge: 0.3 to 0.8 mm thick, at least 2 layers, 5 mm+ long (sources differ) [LIV]
   PLA cycle life: no source found, test it. Prefer a pin hinge for repeated use.

@@ -8,9 +8,9 @@ Start a print, install software, publish private designs, copy in code whose lic
 
 ## Easy to get wrong
 - Projects are private and live outside this folder.
-- `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `UV_OFFLINE=1 cad server start`, so that it cannot download.
+- `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `UV_OFFLINE=1 cad server start`, so that it cannot download. With Studio installed, PrintOS uses Studio's `cad` on its own offline server (port 3346).
 - `motion` does not yet compare the mechanism with the STL that is printed: a hole drawn differently in the two passes. A half-finished fix is on the local branch `worktree-agent-a541361cb5cba82a3`.
-- `clip` has predicted three printed test clips and waits for how they really behaved. Do not tune it to the result: record it.
+- `clip` was right about three printed clips, but no force was measured. Do not narrow its ranges on that.
 - `search` takes whole questions. When it misses, put the everyday word in the note, not in the code.
 - Graphify is optional and stays: it links notes, and grows useful as notes, parts and tools are added.
 - A strength answer depends mostly on where the study holds the part.
@@ -20,8 +20,8 @@ Start a print, install software, publish private designs, copy in code whose lic
 Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
-1. Finish measuring the printer: upright gaps are in `knowledge/fits.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
-2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
+1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
+2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works. The 0.2 and 0.3 mm hinges and the 1.2 mm clip have.
 3. Lighter shapes: tried and parked on the local branch `lighten`. It works, but at normal infill a thinner plate does nearly as well and prints faster. Take it up for long parts printed solid.
 4. Rebuild a part from photos and a few measurements.
 

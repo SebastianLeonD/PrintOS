@@ -1,6 +1,10 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — A test with a deliberate break kept failing after the break was undone
+- **Root cause:** the file went back within the same second and at the same size, so Python kept using its cached copy of the broken one.
+- **Fix:** delete `__pycache__`, or run such tests with `PYTHONDONTWRITEBYTECODE=1`.
+
 ## 2026-12-29 — A thin fin was missing from the print and the check passed
 - **Symptom:** a 0.3 mm fin, 10 mm tall, got no plastic at all, and `ready` handed the file over.
 - **Root cause:** the check looked at what is printed, never at what is missing. The slicer drops anything thinner than a line without a word.

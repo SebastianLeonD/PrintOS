@@ -24,7 +24,7 @@ Use when: a snap hook must bend in, click and hold. Command: `clip`. Shapes and 
   1.16 x the formula, and the formula's force 0.99 to 1.18 x the real one. On walls as thin as the beam: strain 0.87 to 1.00, force 1.10 to 1.33.
 - Root rounded by a quarter of the thickness: strain up to 1.27 x. By a twelfth: 1.86 x, and a sharp corner has no limit.
 - Bending by a fifth of the length: large-bend theory gives 4% more force. Further than that `clip` refuses.
-- So the solve adds little: strain limits, stiffness and friction are 3 to 5 times wider guesses. No printed clip has been compared yet.
+- So the solve adds little: strain limits, stiffness and friction are 3 to 5 times wider guesses. Three printed clips, predicted before anyone tried them: right that all catch and survive once, and right about their order. Forces were only felt, and seemed to be at the low end.
 
 ## Sources
 [BAYER]: https://fab.cba.mit.edu/classes/S62.12/people/vernelle.noel/Plastic_Snap_fit_design.pdf
