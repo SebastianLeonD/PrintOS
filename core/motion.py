@@ -7,13 +7,26 @@ enough, the middle is measured too. So a contact between two positions cannot sl
 import heapq
 import json
 import math
+import runpy
 import shutil
 import subprocess
 import sys
+import time
+from itertools import chain
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+
+if __package__:
+    from core import stl
+else:  # text-to-cad's Python runs this file by itself. Not a plain import: a design script may have its own stl or core
+    stl = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("stl.py"))))
 
 SLACK = 0.02  # mm: how far below the answer a gap may still fall between two checked positions
 TOUCH = 1e-6  # mm: the kernel's zero
+SAME = 0.005  # mm: how far a corner of the printed mesh may lie from the drawn surface
+COARSE = 0.2  # mm: how far the flats of the printed mesh may cut inside or outside a drawn curve
+PATIENCE = 60  # seconds to look for one drawn part among the printed ones
 
 
 def sweep(gap, start, stop, speed, limit):
@@ -63,6 +76,22 @@ def spans(seen, level):
     return found
 
 
+def compared(match, model, files):
+    """What is wrong with the shapes, if anything. match: {drawn part: how far its mesh cuts corners, None if it is not
+    printed, or words for why that could not be settled}."""
+    if not match:
+        raise ValueError(f"{model} has no solid part to compare with {files}")
+    strange = [part for part, found in match.items() if found is None]
+    unsure = [f"{part} ({found})" for part, found in match.items() if isinstance(found, str)]
+    said = []
+    if strange:
+        said.append(f"Nothing in {files} has the shape of {', '.join(strange)}. Build {model} from the very same parts as the STL. "
+                    "A bought part is not in the STL, so this check cannot vouch for it")
+    if unsure:
+        said.append(f"It could not be settled whether these are printed in this shape: {', '.join(unsure)}")
+    return said and f"The movement of {model} was not checked. " + ". ".join(said)
+
+
 def judge(result, limit):
     """Sentences for each movement, and those that are trouble."""
     lines, trouble = [], []
@@ -93,7 +122,7 @@ def judge(result, limit):
     return lines, trouble
 
 
-def test(folder, script, model, limit):
+def test(folder, script, model, limit, models):
     """Check the model as it was in this run. Returns (what to note, whether all is clear)."""
     if not 0 < limit < 100:
         raise ValueError("--gap needs millimetres per side, such as 0.2")
@@ -105,13 +134,18 @@ def test(folder, script, model, limit):
         raise ValueError(f"{file.name} is not a design script in {source}")
     out = folder / "motion.json"
     out.unlink(missing_ok=True)  # so an old answer can never stand in for a failed check
-    ran = subprocess.run(["cad", "run", Path(__file__).resolve(), file, model, str(limit), out],
-                         cwd=source, capture_output=True, text=True, timeout=1800)
+    with TemporaryDirectory() as scratch:
+        printed = Path(scratch) / "printed.json"
+        printed.write_text(json.dumps([body for name in models for body in stl.bodies(stl.read(source / name))]))
+        ran = subprocess.run(["cad", "run", Path(__file__).resolve(), file, model, str(limit), out, printed],
+                             cwd=source, capture_output=True, text=True, timeout=1800)
     # Links to the viewer carry its key, which has no place in a report.
     said = "\n".join(line for line in (ran.stdout + ran.stderr).splitlines() if "token=" not in line)
     if ran.returncode or not out.is_file():
         raise ValueError("The movement could not be checked, so nothing is known about it:\n" + said.strip()[-900:])
     result = json.loads(out.read_text())
+    if wrong := compared(result["match"], model, ", ".join(models)):
+        return wrong, False
     lines, trouble = judge(result, limit)
     print("\n".join([*dict.fromkeys(line.strip() for line in said.splitlines() if "warning:" in line), *lines]))
     print("Each joint or coupling was moved alone, the others as built. This is the drawn shape: it knows nothing of force, "
@@ -119,7 +153,11 @@ def test(folder, script, model, limit):
     if trouble:
         return f"{model} does not move freely. " + "; ".join(trouble), False
     least = min(pair["gap"] for move in result["movements"] for pair in move["pairs"])
-    return f"{model} moves freely on paper: smallest gap measured {least:.2f} mm, wanted {limit:g} mm, each joint alone", True
+    off = max(result["match"].values())
+    coarse = (f". The STL is coarse: its flats lie up to {off:.2f} mm off the drawn curves, so a printed gap can be smaller than "
+              "drawn. Export it finer, with tolerance=0.02") if off > 0.025 else ""
+    return (f"{model} moves freely on paper: smallest gap measured {least:.2f} mm, wanted {limit:g} mm, each joint alone, "
+            f"every part shaped as in the STL{coarse}"), True
 
 
 # ---- From here on it runs inside text-to-cad's Python, started by test ----
@@ -152,7 +190,136 @@ def carried(motion, amount):
     return full
 
 
-def measure_model(file, name, limit):
+def distances(point, triangles):
+    """How far the point is from each triangle."""
+    import numpy as np
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    normal = np.cross(b - a, c - a)
+    size = np.linalg.norm(normal, axis=1)
+    inside, least = size > 0, np.full(len(triangles), np.inf)
+    for p, q in ((a, b), (b, c), (c, a)):
+        side, to = q - p, point - p
+        along = np.clip((to * side).sum(1) / np.maximum((side * side).sum(1), 1e-30), 0, 1)
+        least = np.minimum(least, np.linalg.norm(to - along[:, None] * side, axis=1))
+        inside &= (np.cross(side, to) * normal).sum(1) >= 0
+    return np.where(inside, abs(((point - a) * normal).sum(1)) / np.maximum(size, 1e-30), least)
+
+
+def centre(triangles):
+    import numpy as np
+    weight = np.linalg.det(triangles)
+    return (weight[:, None] * triangles.sum(1)).sum(0) / 4 / weight.sum()
+
+
+def placements(corners, middle, points, heart):
+    """Turns and shifts that carry three points of a printed mesh onto three corners of the drawn part. The mesh has every drawn
+    corner exactly, however coarse it is. A round part has too few corners, so its centre helps out."""
+    import numpy as np
+
+    def off_line(some, a, b):
+        return np.linalg.norm(np.cross(some - a, (b - a) / np.linalg.norm(b - a)), axis=1)
+
+    def widest(some):
+        a = some[np.linalg.norm(some - middle, axis=1).argmax()]
+        b = some[np.linalg.norm(some - a, axis=1).argmax()]
+        return a, b, (some[off_line(some, a, b).argmax()] if np.linalg.norm(b - a) > 0.01 else a)
+
+    def frame(a, b, c):
+        x = (b - a) / np.linalg.norm(b - a)
+        z = np.cross(x, c - a)
+        if np.linalg.norm(z) < 0.01:  # all in one line, as on a ball: any turn about it will do
+            z = np.cross(x, np.eye(3)[abs(x).argmin()])
+        z /= np.linalg.norm(z)
+        return np.array([x, np.cross(z, x), z]).T
+    a, b, c = widest(corners)
+    if np.linalg.norm(np.cross(b - a, c - a)) < 0.01 * max(1, np.linalg.norm(b - a)):
+        a, b, c = widest(np.vstack([corners, middle]))
+        points = np.vstack([points, heart])
+    if np.linalg.norm(b - a) <= 0.01:
+        return
+    drawn, out = frame(a, b, c), np.linalg.norm(points - heart, axis=1)
+    # A coarse mesh has its centre a little elsewhere, never by more than it cuts corners.
+    for_a, for_b, for_c = (points[abs(out - np.linalg.norm(p - middle)) < COARSE] for p in (a, b, c))
+
+    def apart(some, p, q, r):
+        return abs(np.linalg.norm(some - p, axis=1) - np.linalg.norm(q - r)) < SAME
+    for p in for_a:
+        for q in for_b[apart(for_b, p, a, b)]:
+            for r in for_c[apart(for_c, p, a, c) & apart(for_c, q, b, c)]:
+                turn = drawn @ frame(p, q, r).T
+                yield turn, a - turn @ p
+
+
+def as_printed(solid, printed):
+    """How far the mesh of the printed body with this shape cuts corners, None if no body has it, or why that is not settled."""
+    import numpy as np
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
+    skin, face = [], []
+    # All faces in one go and to a fixed distance. build123d's own tessellate takes the distance as a share of the size.
+    BRepTools.Clean_s(solid.wrapped)
+    BRepMesh_IncrementalMesh(solid.wrapped, 0.002, False, 0.2, True)
+    for n, one in enumerate(solid.faces()):
+        spots, threes = one.tessellate(1)  # reads the mesh just made
+        skin += [[tuple(spots[k]) for k in three] for three in threes]
+        face += [n] * len(threes)
+    if not stl.closed([p for three in skin for p in three]):
+        return "its drawn surface has an opening"
+    skin, face = np.array(skin), np.array(face)
+    middle = centre(skin)
+    # A curved part has a hundred thousand triangles or more, so neighbours are put in groups and far groups are skipped whole.
+    spot = skin.mean(1)
+    order = np.lexsort(np.floor(12 * (spot - spot.min(0)) / (np.ptp(spot, axis=0) + 1e-9)).T)
+    skin, face = skin[order], face[order]
+    low, high, size = skin.min(1), skin.max(1), math.isqrt(len(skin))
+    starts = np.arange(0, len(skin), size)
+    group_low, group_high = np.minimum.reduceat(low, starts), np.maximum.reduceat(high, starts)
+    corners = np.array([tuple(v) for v in solid.vertices()])
+
+    def near(point, within):
+        groups = starts[((point >= group_low - within) & (point <= group_high + within)).all(1)]
+        some = (groups[:, None] + np.arange(size)).ravel()
+        some = some[some < len(skin)]
+        some = some[((point >= low[some] - within) & (point <= high[some] + within)).all(1)]
+        return some, distances(point, skin[some])
+
+    def fits(points, threes, turn, shift):
+        laid = points @ turn.T + shift
+        if any(np.linalg.norm(laid - corner, axis=1).min() > SAME for corner in corners):
+            return None  # the drawn part has a corner, so perhaps a hole, that is not printed
+        on = []
+        for point in laid:
+            some, far = near(point, SAME)
+            on.append(set(face[some[far <= SAME]].tolist()))
+            if not on[-1]:
+                return None
+        # The wall of a hole that is only in the print has all its corners on drawn faces, but not on the same one.
+        if not all(on[a] & on[b] & on[c] for a, b, c in threes):
+            return None
+        off = 0.0
+        for a, b in np.unique(np.sort(np.vstack([threes[:, [0, 1]], threes[:, [1, 2]], threes[:, [2, 0]]]), axis=1), axis=0):
+            off = max(off, near((laid[a] + laid[b]) / 2, COARSE)[1].min(initial=math.inf))
+            if off > COARSE:
+                return None
+        return float(off)
+
+    until = time.monotonic() + PATIENCE
+    for body in printed:
+        points, threes = np.unique(np.array(body), axis=0, return_inverse=True)
+        threes = threes.reshape(-1, 3)
+        # Most mechanisms are drawn where they print, and a ring with one corner can only be recognised there.
+        for turn, shift in chain([(np.eye(3), np.zeros(3))], placements(corners, middle, points, centre(points[threes]))):
+            off = fits(points, threes, turn, shift)
+            if off is not None:
+                return off if stl.closed(body) else "that part of the STL has an opening"
+            if time.monotonic() > until:
+                return f"not found in {PATIENCE} seconds"
+    if np.linalg.matrix_rank(np.vstack([corners, middle]) - middle, tol=0.01) < 2:
+        return "too round to recognise anywhere but where it prints, so draw it there"
+    return None
+
+
+def measure_model(file, name, limit, printed):
     import importlib
 
     import build123d as bd
@@ -194,6 +361,13 @@ def measure_model(file, name, limit):
         axis = bd.Plane(origin=tuple(motion[1]), z_dir=tuple(motion[0])).location
         return max(math.hypot(x, y) for x, y, *_ in corners(moved(shape, np.linalg.inv(matrix(axis)))))
 
+    def numbered(names):
+        return [f"{n} #{names[:i + 1].count(n)}" if names.count(n) > 1 else n for i, n in enumerate(names)]
+    solids = [("/".join(path[1:]) or path[0] or "a part without a name", solid)
+              for path, part in leaves(posed(handle, {}), paths=True) for solid in part.solids()]
+    match = {name: as_printed(solid, printed) for name, (_, solid) in zip(numbered([n for n, _ in solids]), solids)}
+    if not match or any(not isinstance(found, float) for found in match.values()):
+        return dict(match=match)  # measuring the movement can take minutes and would say nothing about the print
     movements, still = [], None
     for name, limits, unit in movers:
         if len(limits) != 1 or None in limits[0] or not all(map(math.isfinite, limits[0])) or limits[0][0] >= limits[0][1]:
@@ -204,8 +378,7 @@ def measure_model(file, name, limit):
         def at(value):
             return leaves(posed(handle, {name: value}), paths=True)
         first = at(start)
-        labels = ["/".join(path[1:]) or path[0] for path, _ in first]
-        labels = [f"{n} #{labels[:i + 1].count(n)}" if labels.count(n) > 1 else n for i, n in enumerate(labels)]
+        labels = numbered(["/".join(path[1:]) or path[0] for path, _ in first])
         for label, (_, part) in zip(labels, first):
             if not part.solids():
                 raise ValueError(f"{label} is not a solid, so it cannot be checked")
@@ -262,13 +435,13 @@ def measure_model(file, name, limit):
         movements.append(dict(name=name, unit=unit, start=start, stop=stop, moves=[labels[i] for i in moving], pairs=pairs))
         idle = [label for i, label in enumerate(labels) if i not in moving]
         still = idle if still is None else [label for label in still if label in idle]
-    return dict(movements=movements, still=still)
+    return dict(match=match, movements=movements, still=still)
 
 
 if __name__ == "__main__":
-    script, wanted, least, target = sys.argv[1:]
+    script, wanted, least, target, shapes = sys.argv[1:]
     try:
-        answer = measure_model(Path(script), wanted, float(least))
+        answer = measure_model(Path(script), wanted, float(least), json.loads(Path(shapes).read_text()))
     except ValueError as exc:
         raise SystemExit(f"{exc}")
     Path(target).write_text(json.dumps(answer))

@@ -1,16 +1,28 @@
 """Moving parts against answers worked out by hand, without text-to-cad."""
+import contextlib
+import io
 import json
 import math
+import os
 import random
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import test_project
+from core import __main__ as printos
+from core import motion, stl
 from core.motion import SLACK, judge, spans, sweep
+from core.stl import bodies, closed, volume
 
 FAKE_CAD = """#!/bin/sh
 echo "$1 $4 $5" > "{d}/asked"
 echo "warning: joint knob was left out"
 echo "view: http://127.0.0.1/x?token=secret"
+cp "$7" "{d}/printed"
 [ -f "{d}/answer" ] && cp "{d}/answer" "$6"
 exit ${CODE:-0}
 """
@@ -21,8 +33,8 @@ def pair(gap=0.3, lowest=0.2899, hits=(), close=(), shared=0.0):
                 shared=shared, positions=97, step=0.9375)
 
 
-def answer(*pairs, still=("peg",)):
-    return dict(movements=[dict(name="lift", unit="deg", start=0, stop=90, moves=["lid"], pairs=list(pairs))], still=list(still))
+def answer(*pairs, still=("peg",), match=None):
+    return dict(match={"lid": 0.001, "base": 0.002} if match is None else match, movements=[dict(name="lift", unit="deg", start=0, stop=90, moves=["lid"], pairs=list(pairs))], still=list(still))
 
 
 def past(where, radius, size):
@@ -77,6 +89,32 @@ class Sweep(unittest.TestCase):
         for wrong in (math.nan, math.inf, -1):
             with self.assertRaisesRegex(ValueError, "came out as"):
                 sweep(lambda v: wrong, 0, 90, 1, 0.2)
+
+
+def block(x, y, z, size, inward=False):
+    """Twelve triangles of a cube with its lowest corner there."""
+    c = [(x + size * (n & 1), y + size * (n >> 1 & 1), z + size * (n >> 2)) for n in range(8)]
+    quads = ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5))
+    return [c[n] for a, b, d, e in quads for n in ((a, d, b, a, e, d) if inward else (a, b, d, a, d, e))]
+
+
+class Bodies(unittest.TestCase):
+    def test_an_stl_is_split_into_what_it_prints(self):
+        # A 10 mm cube with a 2 mm hollow, a 6 mm cube within its box but not around the hollow, and a cube far away.
+        big, hollow, far = block(0, 0, 0, 10), block(6, 6, 6, 2, inward=True), block(50, 0, 0, 3)
+        found = sorted(round(volume(b), 6) for b in bodies(far[:18] + big + hollow + far[18:]))
+        self.assertEqual(found, [27, 992])
+
+    def test_a_hollow_belongs_to_the_smallest_body_around_it(self):
+        shell = block(0, 0, 0, 30) + block(1, 1, 1, 28, inward=True)
+        inner = block(5, 5, 5, 10) + block(7, 7, 7, 4, inward=True)
+        self.assertEqual(sorted(round(volume(b)) for b in bodies(shell + inner)), [1000 - 64, 27000 - 21952])
+
+    def test_an_opening_is_seen(self):
+        cube = block(-1, -1, -1, 2)
+        self.assertTrue(closed(cube))
+        self.assertFalse(closed(cube[3:]))
+        self.assertFalse(closed(cube[3:] + [cube[0], cube[2], cube[1]]))  # one triangle turned inside out
 
 
 class Judge(unittest.TestCase):
@@ -136,6 +174,35 @@ class Command(test_project.Workbench):
         self.motion(ok=False)
         self.assertEqual(self.page().count("moves freely"), 1)
 
+    def test_a_part_that_is_not_printed_so_is_never_fine(self):
+        said = self.motion(ok=False, result=dict(match={"lid": None, "base": 0.001, "pin": None}))
+        self.assertIn("Nothing in clip.stl has the shape of lid, pin.", said)
+        self.assertNotIn("base", said)
+        self.assertIn("was not checked", self.page())
+        said = self.motion(ok=False, result=dict(match={"lid": 0.001, "ring": "too round"}))
+        self.assertIn("could not be settled", said)
+        self.assertIn("ring (too round)", said)
+        self.assertNotIn("Nothing in", said)
+        said = self.motion(ok=False, result=answer(pair(), match={"lid": None, "ring": "too round"}))
+        self.assertIn("Nothing in", said)
+        self.assertIn("could not be settled", said)
+        self.assertIn("no solid part", self.motion(ok=False, result=answer(pair(), match={})))
+        self.assertNotIn("moves freely", self.page())
+
+    def test_a_coarse_stl_is_mentioned(self):
+        self.motion(result=answer(pair(), match={"lid": 0.0, "base": 0.025}))
+        self.assertNotIn("coarse", self.page())
+        self.motion(result=answer(pair(), match={"lid": 0.12, "base": 0.001}))
+        self.assertIn("up to 0.12 mm off", self.page())
+
+    def test_every_printed_file_is_compared(self):
+        stl.write(self.p / "inputs/clip.stl", block(0, 0, 0, 5) + block(9, 0, 0, 2))
+        stl.write(self.p / "inputs/peg.stl", block(0, 0, 0, 1))
+        self.config(models=["clip.stl", "peg.stl"])
+        self.run_("slice", "--why", "two files")
+        self.motion(result=answer(pair()))
+        self.assertEqual([round(volume(b)) for b in json.loads((self.root / "printed").read_text())], [125, 8, 1])
+
     def test_an_old_model_is_refused(self):
         (self.p / "inputs/hinge.py").write_text("x = 2\n")
         self.assertIn("Slice again", self.motion(ok=False, result=answer(pair())))
@@ -147,3 +214,81 @@ class Command(test_project.Workbench):
                            (("hinge.py", "hinge", "--gap", "nan"), "--gap needs")):
             self.assertIn(said, self.motion(*args, ok=False, result=answer(pair())))
         self.assertIn("needs text-to-cad", self.motion(ok=False, PATH=str(self.dest)))
+
+
+MATCHED = {"as drawn", "turned 90 degrees and moved", "askew", "second of two bodies", "in another file", "pin", "ball", "ring as drawn",
+           "cube", "hollow", "free form", "gear", "coarse gear"}
+COARSE = {"coarse", "coarse pin", "large free form", "pin with a shallow flat printed"}  # matched, and said to be off by some
+UNSETTLED = {"ring moved": "too round", "ball 0.02 smaller": "too round", "opening in the STL": "opening"}
+
+
+ARM = """
+import build123d as bd
+from cad import model
+
+def pin():
+    return bd.Pos(0, 0, 5) * bd.Cylinder(4, 20)
+
+def arm(hole=8.6):
+    return bd.Pos(20, 0, 2) * bd.Box(50, 14, 4) + bd.Pos(30, -3, 5) * bd.Box(5, 5, 4) - bd.Cylinder(hole / 2, 40)
+
+def turning(hole, spare):
+    post, part = pin(), arm(hole)
+    post.label, part.label, spare.label = "pin", "arm", "pin"
+    bd.RevoluteJoint("turn", post, axis=bd.Axis.Z, angular_range=(0, 90))
+    bd.RigidJoint("turn", part, bd.Location())
+    post.joints["turn"].connect_to(part.joints["turn"], angle=0)
+    return bd.Compound(children=[post, part, spare], label="arm on a pin")
+
+@model
+def same():
+    return turning(8.6, bd.Pos(0, 60, 0) * pin())
+
+@model
+def wider():
+    return turning(8.7, bd.Pos(0, 60, 0) * pin())
+
+@model
+def plate():
+    return bd.Compound(children=[bd.Pos(90, 5, 3) * bd.Rot(0, 90, 0) * arm(), bd.Pos(-30, 0, 9) * bd.Rot(90, 0, 0) * pin()])
+
+if __name__ == "__main__":
+    plate().export("plate.stl", tolerance=0.01, angle=3)
+"""
+
+
+@unittest.skipUnless(os.environ.get("PRINTOS_CAD") and shutil.which("cad"), "a minute or more with text-to-cad: PRINTOS_CAD=1")
+class RealShapes(unittest.TestCase):
+    def test_the_whole_command(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
+            printos.choose_cad()
+            (Path(d) / "source").mkdir()
+            (Path(d) / "source/arm.py").write_text(ARM)
+            subprocess.run(["cad", "run", "arm.py"], cwd=Path(d) / "source", check=True, capture_output=True, timeout=600)
+            said, clear = motion.test(Path(d), "arm.py", "same", 0.2, ["plate.stl"])  # two pins from the one in the STL
+            self.assertTrue(clear)
+            self.assertIn("smallest gap measured 0.30 mm", said)
+            said, clear = motion.test(Path(d), "arm.py", "wider", 0.2, ["plate.stl"])
+            self.assertFalse(clear)
+            self.assertIn("Nothing in plate.stl has the shape of arm.", said)
+
+    def test_a_drawn_part_is_found_only_in_a_mesh_of_its_own_shape(self):
+        here = Path(__file__).resolve()
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ):
+            printos.choose_cad()
+            ran = subprocess.run(["cad", "run", here.with_name("real_shapes.py"), here.parents[1] / "core", d],
+                                 capture_output=True, text=True, timeout=600)
+            self.assertEqual(ran.returncode, 0, ran.stderr[-900:])
+            answers = json.loads((Path(d) / "answers.json").read_text())
+        self.assertLess(MATCHED | COARSE | set(UNSETTLED), set(answers))
+        for name, found in answers.items():
+            with self.subTest(name):
+                self.assertEqual(len(found), 1)
+                if name in MATCHED:
+                    self.assertLess(found[0], 0.02)
+                elif name in COARSE:
+                    self.assertTrue(0.025 < found[0] <= 0.2, found)
+                elif name in UNSETTLED:
+                    self.assertIn(UNSETTLED[name], found[0])
+                else:
+                    self.assertIsNone(found[0])
