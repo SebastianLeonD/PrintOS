@@ -105,7 +105,7 @@ class Adding(test_app.Served):
         pair = CUBE + '<object id="2"><components><component objectid="1"/><component objectid="1" transform="-1 0 0 0 1 0 0 0 1 35 0 0"/></components></object>'
         _, _, [model], _ = self.took("b.3mf", packed(pair, '<item objectid="2"/>'))
         self.assertEqual((stl.size(model), len(stl.bodies(model))), ([35, 10, 10], 2))
-        for turned in ("1 0 0 0 1 0 0 0 1", "1 0 0 0 0 1 0 1 0", "0 1 0 1 0 0 0 0 1", "0 1 0 0 0 1 1 0 0", "0 0 1 1 0 0 0 1 0", "0 0 1 0 1 0 1 0 0"):  # half of these mirror
+        for turned in ("1 0 0 0 1 0 0 0 1", "1 0 0 0 0 1 0 1 0", "0 1 0 1 0 0 0 0 1", "0 1 0 0 0 1 1 0 0", "0 0 1 1 0 0 0 1 0", "0 0 1 0 1 0 1 0 0", "1 2 3 0 1 4 5 6 0", "1 2 3 0 1 4 -5 -6 0", "2 1 1 1 1 0 1 1 1"):  # half of these mirror
             self.assertAlmostEqual(stl.volume(self.took("t.3mf", packed(CUBE, f'<item objectid="1" transform="{turned} 5 5 5"/>'))[2][0]), 1000, places=2, msg=turned)
         self.took("p.3mf", packed(CUBE, ITEM, prusa='<config><metadata key="volume_type" value="ModelPart"/><metadata key="modifier" value="0"/></config>'))
         self.assertEqual(stl.size(self.took("c.3mf", packed(thing(1, 1, 2, 3), ITEM, "inch"))[2][0]), [25.4, 50.8, 76.2])
