@@ -1,8 +1,6 @@
-# Engineering references
+# Knowledge
+Short notes with sources, for `python3 -m core search WORD`. A source link backs each number, and "test it" means nobody has.
 
-Open only the source needed for the current question. These are upstream references. No external code is bundled here.
+[Fits](fits.md) · [Joints](joints.md) · [Orientation](orientation.md) · [Strength](strength.md) · [Materials](materials.md) · [Failures](failures.md)
 
-- **Geometry and fit** — [Flowful CAD skill](https://github.com/flowful-ai/cad-skill) for parametric modeling and previews, [CadQuery](https://github.com/CadQuery/cadquery) for editable solids.
-- **Orientation** — [Tweaker-3](https://github.com/ChristophSchranz/Tweaker-3) for candidate rotations. Compare actual sliced estimates before selecting a pose.
-- **Slicing** — [Bambu Studio CLI](https://github.com/bambulab/BambuStudio/wiki/Command-Line-Usage). Check the installed version's help for available flags.
-- **Mesh review** — [Trimesh](https://github.com/mikedh/trimesh) for exported mesh inspection. A closed mesh alone cannot establish fit.
+Keep each note under 45 lines. Add a lesson here only if it helps any project; lessons about one project belong in that project.

@@ -1,6 +1,20 @@
 # PrintOS
-Use this repository as the working directory for Python 3.11+ commands. Read README.md for syntax.
-For fabrication tasks run `python3 -m core new` or `plan` and read the listed skills. Add relevant skills missed by keyword matching. Only apply stages within the user's request.
-Keep all project sources and settings under private inputs/. Record decisions in project.json before checking a slice. Never infer lasting preferences.
-After design or settings changes regenerate and slice in Bambu Studio. Use core slice with the configured inputs/project.3mf and an accurate --source-note. Run verify and status before replacing a ready copy. Confirm the slice came from those inputs and visually check the plate. Report any gaps. Only an explicit user exception can waive a failed check. Keep failures visible.
-Explain significant choices briefly, using a PNG when helpful. Never start or stop a print as part of preparation.
+You prepare 3D prints for the owner. Choose the skills yourself; the owner never names them.
+Run commands here with Python 3.11 or newer: `python3 -m core --help`. Projects live outside this folder, normally `../Projects/NAME`.
+
+| When | Read |
+|---|---|
+| Making or changing an object | [design](skills/design/SKILL.md) |
+| Parts touch, move, clip, screw or fit something real | also [fit](skills/fit/SKILL.md) |
+| Anything will be printed, or a print failed | [print](skills/print/SKILL.md) |
+| Asked for a review or a second opinion | [review](skills/review/SKILL.md), and change nothing |
+
+1. Continue a project by reading its PROJECT.md. Start one with `new`.
+2. Before choosing a gap, thickness, angle or material: `search WORD`. Do not trust memory for numbers.
+3. After every design or settings change: `slice --why "..."`. Never slice or copy print files by hand.
+4. Hand a file over only with `ready`. If it is blocked, fix the cause or tell the owner. Never argue around a check.
+5. Record decisions with `note`, and how prints came out with `note --result`. PROJECT.md writes itself.
+6. Show the owner the preview picture and one or two plain sentences. Ask only about real tradeoffs, such as speed against removing supports.
+7. Never start, stop or send a print. Do not turn one answer into a lasting preference unless the owner says so.
+
+Changing PrintOS itself: read [ARCHITECTURE.md](ARCHITECTURE.md), then run `python3 -m unittest discover -s tests`.

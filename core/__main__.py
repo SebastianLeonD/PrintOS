@@ -1,17 +1,23 @@
-"""Local PrintOS project manager."""
+"""PrintOS: prepare a 3D print so that the file, its checks and its record always agree."""
 import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
-from tempfile import mkdtemp
-from core.routing import route
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 
-from validators.bambu import check
+from core import slicer, stl
+from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
+DECIDE = ("wall_loops", "sparse_infill_density", "enable_support")
+POSES = [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (180, 0, 0), (0, 90, 0), (0, -90, 0)]
 
 
 def read(path):
@@ -19,8 +25,9 @@ def read(path):
 
 
 def save(path, data):
+    data = data if isinstance(data, str) else json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf8", delete=False) as f:
-        f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        f.write(data)
     Path(f.name).replace(path)
 
 
@@ -29,133 +36,342 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def snapshot(project, profile):
-    paths = [project / "project.json", *sorted((project / "inputs").rglob("*"))]
-    result = {str(p.relative_to(project)): digest(p) for p in paths if p.is_file()}
-    result["profile"] = digest(profile)
-    result["validator"] = digest(ROOT / "validators/bambu.py")
-    return result
+def junk(path):
+    """Files the computer makes by itself. They never make a slice out of date."""
+    return any(part.startswith(".") or part == "__pycache__" for part in path.parts)
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    commands = parser.add_subparsers(required=True, dest="command")
-    for cmd in ("new", "plan", "slice", "verify", "status", "search"):
-        sub = commands.add_parser(cmd)
-        if cmd != "search":
-            sub.add_argument("project", type=Path)
-        if cmd in ("new", "search"):
-            sub.add_argument("text")
-        if cmd == "slice":
-            sub.add_argument("--source-note", required=True, type=str.strip)
-        if cmd == "verify":
-            sub.add_argument("plate", type=Path)
-    args = parser.parse_args()
-    if args.command == "search":
-        for folder in ("skills", "knowledge"):
-            for path in sorted((ROOT / folder).rglob("*.md")):
-                for line in path.read_text().splitlines():
-                    if args.text.casefold() in line.casefold():
-                        print(path.relative_to(ROOT), line[:200])
-                        break
-        return
-    p = args.project.resolve()
-    if p == ROOT or ROOT in p.parents:
-        parser.error("Choose a private project outside PrintOS")
-    if args.command == "new":
-        config = read(ROOT / "templates/project.json")
-        config["request"] = args.text
-        p.mkdir(parents=True, exist_ok=False)
-        (p / "inputs").mkdir()
-        (p / "outputs").mkdir()
-        save(p / "project.json", config)
-    config = read(p / "project.json")
-    if args.command in ("new", "plan"):
-        print(config["request"], *route(config["request"]), sep="\n")
-        return
-    profile = ROOT / "profiles" / (config["profile"] + ".json")
-    report = p / "verification.json"
-    latest = p / "latest.json"
-    if args.command == "slice":
-        source = p / "inputs/project.3mf"
-        if not source.is_file() or not args.source_note:
-            parser.error("Provide inputs/project.3mf and describe its CAD origin")
-        before = snapshot(p, profile)
-        folder = Path(mkdtemp(dir=p / "outputs", prefix="run-"))
-        plate = folder / "slice.3mf"
-        studio = Path(os.environ.get("BAMBU_STUDIO",
-                      "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio")).resolve()
-        command = [str(studio), "--slice", "0", "--outputdir", str(folder),
-                   "--export-3mf", plate.name, str(source)]
-        receipt = dict(inputs=before, plate=str(plate.relative_to(p)), command=command,
-                       source_note=args.source_note, request=config["request"],
-                       decisions=config.get("decisions", []), state="pending")
-        record = folder / "run.json"
-        save(record, receipt)
-        save(latest, {"pending": str(folder)})
-        save(report, {"pending": str(folder)})
+def snapshot(project, config):
+    """What the print depends on: every input file and the choices in project.json, but not the request text."""
+    inputs = project / "inputs"
+    files = {str(f.relative_to(inputs)): digest(f) for f in sorted(inputs.rglob("*"))
+             if f.is_file() and not junk(f.relative_to(inputs))}
+    choices = {k: v for k, v in config.items() if k != "request"}
+    return {"files": files, "choices": choices, "profile": profile(config)}
+
+
+def profile(config):
+    values = read(ROOT / "profiles" / f"{config['profile']}.json")
+    unknown = set(config["profile_changes"]) - set(values)
+    if unknown:
+        raise ValueError(f"profile_changes can only hold {', '.join(values)}. Remove {', '.join(unknown)}")
+    return values | config["profile_changes"]
+
+
+def runs(project):
+    return sorted((project / "runs").glob("run-*"))
+
+
+def record(folder):
+    path = folder / "run.json"
+    return read(path) if path.exists() else dict(date="", why="stopped before it began", state="unfinished")
+
+
+def log(project, **event):
+    events = history(project) + [dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", **event)]
+    save(project / "log.json", events)
+
+
+def history(project):
+    path = project / "log.json"
+    return read(path) if path.exists() else []
+
+
+def untested(project):
+    """The last file handed over, if nobody has said how it printed."""
+    for event in reversed(history(project)):
+        if event["kind"] == "result":
+            return None
+        if event["kind"] == "ready":
+            return event["run"]
+    return None
+
+
+def build(project, config, folder):
+    """Copy the inputs, rebuild the models from source, and return them turned the chosen way."""
+    source = folder / "source"
+    shutil.copytree(project / "inputs", source, ignore=lambda _, names: [n for n in names if junk(Path(n))])
+    models = [(source / m).resolve() for m in config["models"]]
+    if not models:
+        raise ValueError("List the model files to print under models in project.json")
+    for model in models:
+        if not model.is_relative_to(source.resolve()) or model.suffix.lower() != ".stl":
+            raise ValueError(f"{model.name} must be an .stl inside inputs/")
+        if config["build"]:
+            model.unlink(missing_ok=True)  # so an old export can never stand in for a failed build
+    if config["build"]:
+        with (folder / "build.log").open("wb") as out:
+            code = subprocess.run(config["build"], cwd=source, stdout=out, stderr=subprocess.STDOUT,
+                                  timeout=1800).returncode
+        if code:
+            tail = (folder / "build.log").read_text(errors="replace").strip()[-800:]
+            raise ValueError(f"The design script failed, so nothing was sliced.\n{tail}")
+    missing = [m.name for m in models if not m.is_file()]
+    if missing:
+        raise ValueError(f"No {', '.join(missing)} " + ("came out of the design script" if config["build"] else "in inputs/"))
+    return models
+
+
+def place(models, folder, degrees):
+    sizes, placed = {}, []
+    for i, model in enumerate(models):
+        points = stl.turn(stl.read(model), degrees)
+        target = folder / f"{i + 1}-{model.name}"
+        stl.write(target, points)
+        sizes[model.name] = stl.size(points)
+        placed.append(target)
+    return placed, sizes
+
+
+def slice_run(project, config, why):
+    for key in DECIDE:
+        if config["settings"].get(key) is None:
+            raise ValueError(f"Decide {key} under settings in project.json first. See skills/print/SKILL.md")
+    before = snapshot(project, config)
+    for number in range(len(runs(project)) + 1, 10000):
+        folder = project / "runs" / f"run-{number:04d}"
         try:
-            receipt["studio_sha256"] = digest(studio)
-            with (folder / "studio.log").open("wb") as log:
-                subprocess.run(command, cwd=folder, stdout=log, stderr=subprocess.STDOUT,
-                               timeout=600, check=True)
-            receipt["sha256"] = digest(plate)
-            if before != snapshot(p, profile):
-                raise ValueError("Inputs changed during slicing")
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            save(record, dict(receipt, state="failed", reason=str(exc)))
-            raise SystemExit(f"Slice failed: {exc}. See {folder}")
-        save(record, dict(receipt, state="sliced"))
-        if read(latest).get("pending") != str(folder):
-            raise SystemExit("Superseded by another run")
-        save(latest, {"plate": receipt["plate"], "receipt": digest(record)})
-        args.plate = plate
-    if args.command == "status":
-        if not report.exists():
-            raise SystemExit("Unverified")
-        last = read(report)
-        if "pending" in last:
-            raise SystemExit("Incomplete slice. Inspect " + last["pending"])
-        plate = p / last["plate"]
-        if (last["inputs"] != snapshot(p, profile) or not plate.is_file()
-                or last["sha256"] != digest(plate)):
-            raise SystemExit("Stale verification")
-        if last["errors"]:
-            raise SystemExit("\n".join(last["errors"]))
-        args.plate = plate
-    plate = args.plate.resolve()
-    if not plate.is_relative_to(p / "outputs") or not plate.is_file():
-        parser.error("Supply a sliced project in the project's outputs directory")
-    before = snapshot(p, profile)
-    if not any(k.startswith("inputs/") for k in before):
-        parser.error("Add model sources to inputs first")
-    checksum = digest(plate)
-    errors = check(plate, read(profile))
-    record = plate.parent / "run.json"
-    run = read(record) if record.is_file() else {}
-    current = read(latest) if latest.exists() else {}
-    matched = (current.get("plate") == str(plate.relative_to(p))
-               and record.is_file() and current.get("receipt") == digest(record)
-               and run.get("state") == "sliced" and run.get("inputs") == before
-               and run.get("plate") == str(plate.relative_to(p))
-               and run.get("sha256") == checksum)
-    if not matched:
-        errors.append("Missing or stale run evidence. Run slice on the current configured project.")
-    if before != snapshot(p, profile) or digest(plate) != checksum:
-        raise SystemExit("Files changed during verification")
-    if args.command != "status" and (matched or not latest.exists()):
-        result = dict(inputs=before, plate=str(plate.relative_to(p)),
-                      sha256=checksum, errors=errors)
-        save(report, result)
-        if matched:
-            save(plate.parent / "checks.json", result)
-    if errors:
-        raise SystemExit("\n".join(errors))
-    print("Slice checks passed. CAD freshness and visual review unverified:", plate)
+            folder.mkdir(parents=True)
+            break
+        except FileExistsError:
+            continue
+    run = dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", why=why, state="unfinished", inputs=before)
+    save(folder / "run.json", run)
+    try:
+        presets, want = slicer.configure(before["profile"], config["settings"])
+        placed, run["sizes"] = place(build(project, config, folder), folder, config["rotate"])
+        plate = slicer.run(folder, placed, presets)
+        for path in placed:
+            path.unlink()
+        run["problems"], run["facts"] = check(plate, want, len(placed))
+        run["sha256"] = digest(plate)
+        if snapshot(project, read(project / "project.json")) != before:
+            raise ValueError("Inputs changed while slicing. Slice again")
+        run["state"] = "done"
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        run |= dict(state="failed", problems=[str(exc)])
+    save(folder / "run.json", run)
+    save_preview(folder)
+    return folder
+
+
+def save_preview(folder):
+    try:
+        with ZipFile(folder / "slice.3mf") as z:
+            (folder / "preview.png").write_bytes(z.read("Metadata/plate_1.png"))
+    except (OSError, KeyError, BadZipFile):
+        pass  # a picture is a convenience, never a reason to fail
+
+
+def status(project, config):
+    """Return (latest run folder, problems that only a new slice can fix, problems the owner may accept)."""
+    if not runs(project):
+        return None, ["Nothing sliced yet"], []
+    folder = runs(project)[-1]
+    run = record(folder)
+    if run["state"] != "done":
+        return folder, run.get("problems") or [f"{folder.name} never finished. Slice again"], []
+    plate = folder / "slice.3mf"
+    if not plate.is_file() or digest(plate) != run["sha256"]:
+        return folder, ["The sliced file changed after it was checked. Slice again"], []
+    if run["inputs"] != snapshot(project, config):
+        return folder, ["The design or settings changed after this slice. Slice again"], []
+    _, want = slicer.configure(profile(config), config["settings"])
+    return folder, [], check(plate, want, len(config["models"]))[0]
+
+
+def summary(run):
+    facts = run.get("facts")
+    if not facts:
+        return []
+    choices = run["inputs"]["choices"]
+    used = run["inputs"]["profile"]
+    lines = [f"{facts['minutes']} min, {facts['grams']} g, of which {facts['support_grams']} g is support",
+             f"Longest line sticking out over nothing {facts['loose_mm']} mm, longest bridge {facts['bridge_mm']} mm",
+             f"{used['printer']}, {used['filament']} {used['colour']}, {used['plate']}",
+             "Settings: " + ", ".join(f"{k} {v}" for k, v in choices["settings"].items())]
+    lines += [f"{name}: {' x '.join(map(str, size))} mm as it sits on the plate" for name, size in run["sizes"].items()]
+    if not choices["build"]:
+        lines.append("Models used as given, not rebuilt from a design script")
+    return lines
+
+
+def report(project, config):
+    """Write PROJECT.md from the records, so it is right even if nobody remembered to update it."""
+    out = [f"# {project.name}", "", "Written by PrintOS. Do not edit: use `note` or `slice`.", "",
+           f"**Asked for:** {config['request']}", ""]
+    folder, stale, problems = status(project, config)
+    if folder:
+        run = record(folder)
+        state = "Checks passed" if not stale + problems else "NOT ready to print"
+        out += [f"**{state}** ({folder.name}, {run['date']})", ""]
+        out += [f"- {p}" for p in stale + problems]
+        if (folder / "preview.png").is_file():
+            out += ["", f"![Preview](runs/{folder.name}/preview.png)", ""]
+        out += [f"- {line}" for line in summary(run)] + [""]
+    waiting = untested(project)
+    if waiting:
+        out += [f"**Not known yet:** how {waiting} printed.", ""]
+    out += ["## Notes and results", ""]
+    out += [f"- {e['date']} {e['kind']}{' ' + e['run'] if e.get('run') else ''}: {e['text']}"
+            for e in reversed(history(project))]
+    out += ["", "## Runs", ""]
+    for past in reversed(runs(project)):
+        run = record(past)
+        facts = run.get("facts") or {}
+        numbers = f" {facts['minutes']} min, {facts['grams']} g." if facts else ""
+        verdict = "failed" if run["state"] != "done" else "problems found" if run["problems"] else "passed"
+        out.append(f"- {past.name} {run['date']} {verdict}:{numbers} {run['why']}")
+    save(project / "PROJECT.md", "\n".join(out) + "\n")
+
+
+def owner_accepts(problems, reason):
+    """Ask the person at the computer. The program asks, so an AI cannot answer by adding a flag."""
+    question = "Use this print file although it failed its checks?\n\n" + "\n".join(problems) + f"\n\nReason given: {reason}"
+    if sys.platform == "darwin":
+        script = ('on run a', 'display dialog (item 1 of a) with title "PrintOS" buttons {"Use it anyway", "Keep blocked"} '
+                  'default button 2 with icon caution giving up after 100', 'end run')
+        answer = subprocess.run(["osascript", *(x for line in script for x in ("-e", line)), question],
+                                capture_output=True, text=True).stdout
+        return "button returned:Use it anyway" in answer
+    return sys.stdin.isatty() and input(question + "\nType yes to accept: ").strip().lower() == "yes"
+
+
+def ready(project, config, target, reason):
+    folder, stale, problems = status(project, config)
+    if stale:
+        raise ValueError("\n".join(stale))
+    if target.suffix != ".3mf" or not target.parent.is_dir() or target.is_relative_to(project):
+        raise ValueError("Give a .3mf name in an existing folder outside the project")
+    if problems:
+        if not reason:
+            raise ValueError("Blocked:\n" + "\n".join(problems) + "\nFix it, or ask the owner and pass --override with their reason")
+        if not owner_accepts(problems, reason):
+            raise ValueError("Still blocked: the owner did not accept it")
+        log(project, kind="override", run=folder.name, text=f"{reason} | " + "; ".join(problems))
+    copy = target.with_name(f".{target.name}.new")
+    shutil.copyfile(folder / "slice.3mf", copy)
+    if digest(copy) != read(folder / "run.json")["sha256"]:
+        copy.unlink()
+        raise ValueError("The copy came out different. Try again")
+    if target.exists() and digest(target) != digest(copy):
+        kept = project / "replaced"
+        kept.mkdir(exist_ok=True)
+        shutil.copy2(target, kept / f"{datetime.now():%Y%m%d-%H%M%S-%f} {target.name}")
+    copy.replace(target)
+    log(project, kind="ready", run=folder.name, text=target.name)
+    print(f"Copied to {target}. Nothing was sent to the printer.")
+    print("\n".join(summary(record(folder))))
+    print(f"Show the owner {folder / 'preview.png'}. After it prints, ask how it came out and record it with note --result.")
+
+
+def orient(project, config, extra):
+    presets, want = slicer.configure(profile(config), config["settings"])
+    with TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        models = build(project, config, scratch)
+
+        def attempt(pose):
+            folder = scratch / "_".join(map(str, pose))
+            folder.mkdir()
+            try:
+                placed, _ = place(models, folder, pose)
+                return pose, *check(slicer.run(folder, placed, presets), want, len(models))
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                return pose, [str(exc)], {}
+        poses = dict.fromkeys([tuple(config["rotate"]), *POSES, *extra])
+        with ThreadPoolExecutor(3) as pool:
+            results = list(pool.map(attempt, poses))
+    print(f"{'rotate x,y,z':<16}{'minutes':>8}{'grams':>8}{'support g':>11}{'loose mm':>10}{'bridge mm':>11}  checks")
+    for pose, problems, facts in sorted(results, key=lambda r: (bool(r[1]), r[2].get("minutes", 1e9))):
+        numbers = [facts.get(k, "-") for k in ("minutes", "grams", "support_grams", "loose_mm", "bridge_mm")]
+        print(f"{','.join(map(str, pose)):<16}{numbers[0]:>8}{numbers[1]:>8}{numbers[2]:>11}{numbers[3]:>10}{numbers[4]:>11}  "
+              + ("; ".join(problems)[:110] or "passed"))
+    print("Layers are the weak direction: rule out poses where the load pulls layers apart. If speed and supports "
+          "still disagree, ask the owner which matters. Then set rotate in project.json.")
+
+
+def search(words):
+    places = [*(ROOT / "knowledge").glob("*.md"), *(ROOT / "skills").rglob("*.md"),
+              *(ROOT.parent / "Projects").glob("*/PROJECT.md")]
+    words = [w.casefold() for w in words]
+    found = False
+    for path in sorted(places):
+        lines = path.read_text(encoding="utf8").splitlines()
+        if all(w in "\n".join(lines).casefold() for w in words):
+            found = True
+            print(path)
+            print(*[f"  {line.strip()[:240]}" for line in lines if any(w in line.casefold() for w in words)][:6], sep="\n")
+    if not found:
+        raise ValueError("Nothing found. Try one simpler word")
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(prog="python3 -m core", description=__doc__)
+    commands = parser.add_subparsers(required=True, dest="command", metavar="command")
+
+    def add(name, about, project=True):
+        sub = commands.add_parser(name, help=about, description=about)
+        if project:
+            sub.add_argument("project", type=Path)
+        return sub
+    add("new", "start a project").add_argument("request", help="what the owner asked for, in their words")
+    add("orient", "slice the part in several poses and compare").add_argument(
+        "--pose", action="append", default=[], metavar="X,Y,Z", help="also try this rotation in degrees, as --pose=45,0,0")
+    add("slice", "rebuild, slice and check").add_argument("--why", required=True, help="what changed and why")
+    add("status", "say whether the latest slice is current and passes")
+    sub = add("ready", "copy a passing slice to where the owner prints from")
+    sub.add_argument("target", type=Path)
+    sub.add_argument("--override", metavar="REASON", help="the owner's own reason. They must also confirm on screen")
+    sub = add("note", "record a decision, or with --result how a print came out")
+    sub.add_argument("text")
+    sub.add_argument("--result", action="store_true")
+    add("search", "look in the knowledge notes and past projects", project=False).add_argument("words", nargs="+")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = arguments(argv)
+    if args.command == "search":
+        return search(args.words)
+    project = args.project.resolve()
+    if project.is_relative_to(ROOT):
+        raise ValueError("Keep projects outside the PrintOS folder, which is public")
+    if args.command == "new":
+        (project / "inputs").mkdir(parents=True)
+        save(project / "project.json", dict(request=args.request, profile="a1", profile_changes={}, build=[], models=[],
+                                            rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))
+        print(f"Created {project}. Put the design in inputs/ and fill in project.json. See skills/design/SKILL.md")
+    config = read(project / "project.json")
+    failed = []
+    if args.command == "orient":
+        return orient(project, config, [tuple(map(float, p.split(","))) for p in args.pose])
+    if args.command == "slice":
+        if not args.why.strip():
+            raise ValueError("Say what changed and why")
+        slice_run(project, config, args.why.strip())
+    if args.command == "note":
+        latest = runs(project)[-1].name if runs(project) else None
+        log(project, kind="result" if args.result else "note", run=untested(project) or latest, text=args.text)
+    if args.command == "ready":
+        ready(project, config, args.target.resolve(), args.override)
+    report(project, config)
+    if args.command in ("slice", "status"):
+        folder, stale, problems = status(project, config)
+        failed = stale + problems
+        if folder:
+            print("\n".join(summary(record(folder))))
+        if not failed:
+            print(f"Checks passed for {folder.name}. Look at {folder / 'preview.png'} too: "
+                  "checks cannot tell whether it is the object the owner wanted.")
+    if args.command != "note" and untested(project):
+        print(f"Nobody has recorded how {untested(project)} printed. Ask the owner, then use note --result.")
+    if failed:
+        raise ValueError("NOT ready to print:\n" + "\n".join(failed))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, KeyError) as exc:
-        raise SystemExit(str(exc))
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"Missing {exc} in a project file" if isinstance(exc, KeyError) else str(exc))

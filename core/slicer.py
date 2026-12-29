@@ -1,0 +1,69 @@
+"""Slice with Bambu Studio from its own presets plus the project's settings. Never talks to a printer."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+APP = Path("/Applications/BambuStudio.app/Contents")
+STUDIO = Path(os.environ.get("BAMBU_STUDIO", APP / "MacOS/BambuStudio"))
+PRESETS = Path(os.environ.get("BAMBU_PRESETS", APP / "Resources/profiles/BBL"))
+
+
+def preset(kind, name):
+    """A preset holds only what differs from its parent, then its includes, then its own values."""
+    path = PRESETS / kind / f"{name}.json"
+    if not path.is_file():
+        raise ValueError(f"Bambu Studio has no {kind} preset called {name!r}")
+    own = json.loads(path.read_text(encoding="utf8"))
+    merged = preset(kind, own["inherits"]) if own.get("inherits") else {}
+    for include in own.get("include", []):
+        merged |= preset(kind, include)
+    merged |= own
+    for key in ("inherits", "include"):
+        merged.pop(key, None)
+    return merged
+
+
+def text(value):
+    return str(int(value)) if isinstance(value, bool) else str(value)
+
+
+def configure(profile, settings):
+    """Return the three preset files to load, and every value the sliced file must then contain."""
+    machine, process, filament = (preset(k, profile[n]) for k, n in
+                                  (("machine", "printer"), ("process", "process"), ("filament", "filament")))
+    machine["printer_settings_id"] = profile["printer"]
+    process |= {"print_settings_id": profile["process"], "curr_bed_type": profile["plate"]}
+    filament |= {"filament_settings_id": [profile["filament"]], "filament_colour": [profile["colour"]]}
+    want = {"printer_settings_id": profile["printer"], "print_settings_id": profile["process"],
+            "filament_settings_id": profile["filament"], "curr_bed_type": profile["plate"],
+            "filament_colour": profile["colour"], "printer_model": machine["printer_model"],
+            "nozzle_diameter": machine["nozzle_diameter"], "filament_type": filament["filament_type"]}
+    for key, value in settings.items():
+        if key in want or key in machine:
+            raise ValueError(f"{key} belongs to the printer profile. Change it with profile_changes")
+        target = filament if key in filament else process
+        target[key] = [text(value)] if isinstance(target.get(key), list) else text(value)
+        want[key] = value
+    return {"machine": machine, "process": process, "filament": filament}, want
+
+
+def run(folder, models, presets):
+    """Slice the models into folder/slice.3mf."""
+    files = {}
+    for kind, values in presets.items():
+        files[kind] = folder / f"{kind}.json"
+        files[kind].write_text(json.dumps(values), encoding="utf8")
+    command = [STUDIO, "--load-settings", f"{files['machine']};{files['process']}",
+               "--load-filaments", files["filament"], "--arrange", "1", "--slice", "0",
+               "--outputdir", folder, "--export-3mf", "slice.3mf", *models]
+    log = folder / "studio.log"
+    with log.open("wb") as out:
+        code = subprocess.run(list(map(str, command)), cwd=folder, stdout=out,
+                              stderr=subprocess.STDOUT, timeout=900).returncode
+    for path in (*files.values(), folder / "plate_1.gcode", folder / "result.json"):
+        path.unlink(missing_ok=True)  # repeated inside slice.3mf
+    if code or not (folder / "slice.3mf").is_file():
+        tail = log.read_text(errors="replace").strip()[-600:]
+        raise ValueError(f"Bambu Studio could not slice this (exit {code}). {tail}")
+    return folder / "slice.3mf"

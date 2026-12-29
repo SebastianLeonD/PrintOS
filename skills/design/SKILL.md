@@ -1,9 +1,12 @@
 ---
 name: design
-description: Create or revise editable printable geometry for physical objects.
+description: Create or change a printable object. Use for any request to make, model, resize or modify a physical part.
 ---
-Identify critical dimensions in mm, load direction and surfaces that must stay clear. Ask only for missing constraints that change the solution. Use the fit skill for mating parts.
-
-Keep dimensions named in the CAD source. Inspect the regenerated solid for validity, expected body count, bounds and inaccessible features. Compare the export with the intended dimensions. Share a rendered PNG of the relevant view when useful.
-
-For any actual design change, follow the print skill. Keep brainstorming separate from fabrication.
+1. Write down what it must do, the sizes that matter in mm, where force pushes and what must stay clear. Ask only for sizes you cannot work out.
+2. For something common, look for an existing model first. Check that its license allows the use.
+3. Write the design as a script in the project's `inputs/`, with every dimension a named value at the top. If the `cad` command from [text-to-cad](https://github.com/earthtojake/text-to-cad) is installed, use its skills: they also cover drawings and strength. Otherwise use CadQuery through `uv`. Installing anything needs the owner's yes.
+4. Make the script test itself. Assert the requested sizes, one valid solid per part, and that moving parts clear each other through the whole movement. A failed assert stops the print.
+5. In `project.json` set `build` to the command as a list, and `models` to the STL files it writes:
+   `"build": ["uv", "run", "--python", "3.12", "--with", "cadquery>=2.6,<2.8", "python", "make.py"], "models": ["clip.stl"]`
+   For a downloaded STL, leave `build` empty.
+6. Continue with the print skill.

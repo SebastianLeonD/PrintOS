@@ -1,9 +1,11 @@
 ---
 name: print
-description: Prepare and verify sliced projects after design or settings changes.
+description: Choose pose, supports and settings, then slice, check and hand over a print. Also use when a print failed.
 ---
-Resolve the active printer profile and explicit overrides. Regenerate affected models. Consider flat, edge and oblique poses. Reject unstable poses, inaccessible supports and unacceptable load directions. Slice viable finalists in Bambu Studio for this workspace. Compare time, grams and cleanup. Ask about speed versus support removal only for meaningful tradeoffs.
-
-Inspect embedded machine, nozzle, plate, material and process settings and verify the sliced toolpaths belong to the intended plate. Preserve the previous ready copy on failure. Report missing evidence.
-
-Follow local naming and reload rules. Place fit tests first and keep working copies elsewhere. Preserve unsaved edits and active jobs. Preparing a project grants no printer control.
+1. Fill in `settings` in `project.json`. These three must be decided, never guessed silently: `wall_loops`, `sparse_infill_density`, `enable_support`. Light objects do well near 2 walls and 15%. See `knowledge/strength.md` for parts that carry load. Any other Bambu Studio setting name works too.
+2. Different filament, colour, plate or layer height: put `filament`, `colour`, `plate` or `process` in `profile_changes`, using Bambu Studio's exact preset names.
+3. Run `orient`. Drop poses where the load pulls layers apart, then prefer no supports. If a faster pose needs more cleanup, give the owner both numbers and let them choose. Put the choice in `rotate`.
+4. If every pose needs support in a bad place, consider splitting the part or changing the shape.
+5. `slice --why "..."`, then open the preview picture. Is it the right object, the right way up?
+6. `ready PROJECT "FOLDER/NAME.3mf"`. Follow the owner's own rules for names and order.
+7. A failed print: record it with `note --result`, look it up in `knowledge/failures.md`, change one thing, slice again.

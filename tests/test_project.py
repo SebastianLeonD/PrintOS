@@ -1,0 +1,271 @@
+"""The owner's rules, run through the real commands with a stand-in slicer."""
+import contextlib
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from core import __main__ as printos
+from core import slicer, stl
+from fake_studio import GOOD
+
+TRIANGLE = [(0, 0, 0), (10, 0, 0), (0, 20, 30)]
+LOOSE = GOOD.replace("; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X40", "; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X90")
+
+
+class Project(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name).resolve()
+        studio = self.root / "studio"
+        studio.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).with_name("fake_studio.py")}" "$@"\n')
+        studio.chmod(0o755)
+        presets = {"machine/Bambu Lab A1 0.4 nozzle": {"inherits": "base", "include": ["start"]},
+                   "machine/base": {"printer_model": "Bambu Lab A1", "nozzle_diameter": ["0.4"], "bed": "1"},
+                   "machine/start": {"start_gcode": "G28"},
+                   "process/0.20mm Standard @BBL A1": {"wall_loops": "2", "enable_support": "0"},
+                   "filament/Generic PLA @BBL A1": {"filament_type": ["PLA"], "nozzle_temperature": ["220"]},
+                   "filament/Generic PETG @BBL A1": {"filament_type": ["PETG"], "nozzle_temperature": ["250"]}}
+        for name, values in presets.items():
+            path = self.root / f"presets/{name}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(values))
+        for name, value in (("STUDIO", studio), ("PRESETS", self.root / "presets")):
+            patch = mock.patch.object(slicer, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.p = self.root / "clip"
+        self.dest = self.root / "to print"
+        self.dest.mkdir()
+        self.target = self.dest / "01 Clip.3mf"
+
+    def run_(self, command, *args, ok=True, project=None, **env):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
+            try:
+                printos.main([command, str(project or self.p), *map(str, args)])
+                error = None
+            except (ValueError, OSError) as exc:
+                error = str(exc)
+        self.assertEqual(error is None, ok, error or out.getvalue())
+        return error or out.getvalue()
+
+    def config(self, **changes):
+        path = self.p / "project.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | changes))
+
+    def start(self, **changes):
+        self.run_("new", "Make a clip")
+        stl.write(self.p / "inputs/clip.stl", TRIANGLE)
+        self.config(**{"models": ["clip.stl"], "settings": {
+            "wall_loops": 6, "sparse_infill_density": "50%", "enable_support": True}} | changes)
+
+    def page(self):
+        return (self.p / "PROJECT.md").read_text()
+
+    def test_slice_then_ready(self):
+        self.start()
+        self.assertIn("Checks passed", self.run_("slice", "--why", "first try"))
+        self.assertIn("Nothing was sent to the printer", self.run_("ready", self.target))
+        self.assertEqual(self.target.read_bytes(), (self.p / "runs/run-0001/slice.3mf").read_bytes())
+        for text in ("Make a clip", "Checks passed", "first try", "10 min, 10.0 g", "wall_loops 6", "preview.png", "01 Clip.3mf"):
+            self.assertIn(text, self.page())
+
+    def test_undecided_settings_are_refused(self):
+        for key in printos.DECIDE:
+            with self.subTest(key):
+                self.p = self.root / key
+                self.start()
+                settings = json.loads((self.p / "project.json").read_text())["settings"]
+                self.config(settings=settings | {key: None})
+                self.assertIn(f"Decide {key}", self.run_("slice", "--why", "x", ok=False))
+                self.config(settings=settings | {"enable_support": False})
+                self.run_("slice", "--why", "false is a decision")
+
+    def test_settings_the_slicer_ignored_block_the_print(self):
+        self.start()
+        said = self.run_("slice", "--why", "x", ok=False, FAKE_SETTINGS='{"wall_loops": "2"}')
+        self.assertIn("wall_loops should be 6 but the sliced file has 2", said)
+        self.assertIn("Blocked", self.run_("ready", self.target, ok=False))
+        self.assertFalse(self.target.exists())
+        self.assertIn("NOT ready to print", self.page())
+
+    def test_changes_after_slicing_need_a_new_slice(self):
+        def edit():
+            stl.write(self.p / "inputs/clip.stl", [(0, 0, 0), (11, 0, 0), (0, 20, 30)])
+        changes = {"model": edit, "new file": lambda: (self.p / "inputs/make.py").write_text("x"),
+                   "rotation": lambda: self.config(rotate=[90, 0, 0]),
+                   "filament": lambda: self.config(profile_changes={"filament": "Generic PETG @BBL A1"}),
+                   "sliced file": lambda: next(self.p.glob("runs/*/slice.3mf")).write_bytes(b"other")}
+        for name, change in changes.items():
+            with self.subTest(name):
+                self.p = self.root / name
+                self.start()
+                self.run_("slice", "--why", "x")
+                change()
+                self.assertIn("Slice again", self.run_("status", ok=False))
+                self.assertIn("Slice again", self.run_("ready", self.target, "--override", "please", ok=False))
+                self.run_("slice", "--why", "again")
+
+    def test_harmless_changes_do_not(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        (self.p / "inputs/.DS_Store").write_text("finder")
+        (self.p / "inputs/__pycache__").mkdir()
+        (self.p / "inputs/__pycache__/a.pyc").write_text("x")
+        self.run_("note", "chose the wide clip")
+        self.config(request="Make a clip, please")
+        self.run_("status")
+        self.assertIn("chose the wide clip", self.page())
+
+    def test_the_model_must_come_from_the_design_script(self):
+        make = "import shutil, os; assert not os.path.exists('clip.stl'); shutil.copy('new.stl', 'clip.stl')"
+        self.start(build=[sys.executable, "-c", make])
+        stl.write(self.p / "inputs/new.stl", [(0, 0, 0), (77, 0, 0), (0, 20, 30)])
+        self.assertIn("77.0 x 20.0 x 30.0", self.run_("slice", "--why", "x"))
+        for script, said in (("raise SystemExit('hole is 4, wanted 5')", "hole is 4, wanted 5"), ("pass", "No clip.stl")):
+            self.config(build=[sys.executable, "-c", script])
+            self.assertIn(said, self.run_("slice", "--why", "x", ok=False))
+            self.assertIn(said, self.run_("ready", self.target, "--override", "x", ok=False))
+        self.assertTrue((self.p / "inputs/clip.stl").exists())
+
+    def test_a_failed_slice_hides_the_older_good_one(self):
+        self.start()
+        self.run_("slice", "--why", "good")
+        self.run_("slice", "--why", "bad", ok=False, FAKE_FAIL="1")
+        self.assertIn("fake slicer failure", self.run_("ready", self.target, ok=False))
+        self.assertIn("run-0002", self.page())
+        self.run_("slice", "--why", "recovered")
+        self.run_("ready", self.target)
+
+    def test_an_interrupted_slice_is_not_a_pass(self):
+        self.start()
+        with mock.patch.object(slicer, "run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_("slice", "--why", "x")
+        self.assertIn("never finished", self.run_("status", ok=False))
+        (self.p / "runs/run-0002").mkdir()  # the computer stopped before anything was written
+        self.assertIn("never finished", self.run_("status", ok=False))
+        self.run_("slice", "--why", "again")
+
+    def test_only_the_owner_can_accept_a_failed_check(self):
+        self.start()
+        self.run_("slice", "--why", "x", ok=False, FAKE_GCODE=LOOSE)
+        self.assertIn("ask the owner", self.run_("ready", self.target, ok=False))
+        with mock.patch.object(printos, "owner_accepts", return_value=False) as asked:
+            self.assertIn("Still blocked", self.run_("ready", self.target, "--override", "test piece", ok=False))
+        self.assertIn("sticks out over nothing", asked.call_args.args[0][0])
+        self.assertFalse(self.target.exists())
+        with mock.patch.object(printos, "owner_accepts", return_value=True):
+            self.run_("ready", self.target, "--override", "test piece")
+        self.assertTrue(self.target.exists())
+        self.assertIn("override run-0001: test piece | ", self.page())
+        self.assertIn("NOT ready to print", self.page())
+
+    def test_the_question_needs_a_real_yes(self):
+        for said, accepted in (("button returned:Use it anyway, gave up:false", True), ("button returned:Keep blocked, gave up:false", False),
+                               ("button returned:, gave up:true", False), ("", False)):
+            with mock.patch.object(printos.sys, "platform", "darwin"), \
+                    mock.patch.object(printos.subprocess, "run", return_value=mock.Mock(stdout=said)):
+                self.assertEqual(printos.owner_accepts(["bad"], "why"), accepted, said)
+        for person, typed, accepted in ((True, "yes", True), (True, "", False), (False, "yes", False)):
+            with mock.patch.object(printos.sys, "platform", "linux"), mock.patch("builtins.input", return_value=typed), \
+                    mock.patch.object(printos.sys, "stdin", mock.Mock(isatty=lambda: person)):
+                self.assertEqual(printos.owner_accepts(["bad"], "why"), accepted)
+
+    def test_the_replaced_file_is_kept(self):
+        self.start()
+        self.target.write_bytes(b"older print")
+        self.run_("slice", "--why", "x")
+        self.run_("ready", self.target)
+        kept, = (self.p / "replaced").iterdir()
+        self.assertEqual(kept.read_bytes(), b"older print")
+        self.run_("ready", self.target)
+        self.assertEqual(len(list((self.p / "replaced").iterdir())), 1)
+        self.assertEqual([f.name for f in self.dest.iterdir()], [self.target.name])
+
+    def test_it_keeps_asking_how_the_print_came_out(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        self.assertNotIn("Ask the owner", self.run_("status"))
+        self.run_("ready", self.target)
+        self.assertIn("how run-0001 printed", self.run_("status"))
+        self.run_("note", "only a thought")
+        self.assertIn("how run-0001 printed", self.run_("slice", "--why", "newer"))
+        self.run_("note", "fits well", "--result")
+        self.assertIn("result run-0001: fits well", self.page())
+        self.assertNotIn("Ask the owner", self.run_("status"))
+
+    def test_refused_places_and_names(self):
+        self.assertIn("public", self.run_("new", "x", ok=False, project=printos.ROOT / "mine"))
+        self.start()
+        self.run_("new", "again", ok=False)
+        self.assertIn("Nothing sliced yet", self.run_("status", ok=False))
+        self.assertIn("what changed", self.run_("slice", "--why", " ", ok=False))
+        self.run_("slice", "--why", "x")
+        for bad in (self.dest / "a.stl", self.root / "none/a.3mf", self.p / "a.3mf"):
+            self.run_("ready", bad, ok=False)
+        (self.root / "outside.stl").write_bytes((self.p / "inputs/clip.stl").read_bytes())
+        for models in ([], ["../../../outside.stl"], ["../../../../outside.stl"], ["clip.step"], ["gone.stl"]):
+            self.config(models=models)
+            self.run_("slice", "--why", "x", ok=False)
+        self.config(models=["clip.stl"], profile_changes={"nozle": 1})
+        self.assertIn("nozle", self.run_("slice", "--why", "x", ok=False))
+        self.config(profile_changes={}, settings={"wall_loops": 1, "sparse_infill_density": "5%", "enable_support": 0, "bed": 9})
+        self.assertIn("printer profile", self.run_("slice", "--why", "x", ok=False))
+
+    def test_profile_changes_reach_the_slicer(self):
+        self.start(profile_changes={"filament": "Generic PETG @BBL A1", "colour": "#000000"})
+        said = self.run_("slice", "--why", "x")
+        self.assertIn("Generic PETG @BBL A1 #000000", said)
+        self.assertIn("filament_type should be", self.run_("slice", "--why", "x", ok=False, FAKE_SETTINGS='{"filament_type": ["PLA"]}'))
+
+    def test_orient_compares_and_changes_nothing(self):
+        self.start()
+        table = self.run_("orient", "--pose=45,0,0")
+        for pose in ("0,0,0", "-90,0,0", "180,0,0", "45.0,0.0,0.0"):
+            self.assertRegex(table, rf"(?m)^{pose} .*passed$")
+        self.assertFalse((self.p / "runs").exists())
+        self.assertIn("fake slicer failure", self.run_("orient", FAKE_FAIL="1"))
+
+
+class Search(unittest.TestCase):
+    def test_everyday_words_find_something(self):
+        for word in ("tolerance", "warping", "overhang", "hinge", "PETG", "elephant foot", "stringing"):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                printos.main(["search", *word.split()])
+            self.assertIn("knowledge/", out.getvalue())
+        with self.assertRaises(ValueError):
+            printos.main(["search", "zzzz"])
+
+
+class Stl(unittest.TestCase):
+    def test_turning(self):
+        # A post 10 x 20 x 30. A quarter turn about X swaps depth and height; about Y swaps width and height.
+        post = [(x, y, z) for x in (0, 10) for y in (0, 20) for z in (0, 30)] + [(0, 0, 0)]
+        for degrees, size in (((0, 0, 0), [10, 20, 30]), ((90, 0, 0), [10, 30, 20]), ((0, 90, 0), [30, 20, 10]),
+                              ((0, 0, 90), [20, 10, 30]), ((180, 0, 0), [10, 20, 30])):
+            turned = stl.turn(post, degrees)
+            self.assertEqual(stl.size(turned), size)
+            self.assertAlmostEqual(min(p[2] for p in turned), 0)
+        x, y, z = stl.turn([(1, 0, 0), (0, 0, -9)], (0, 0, 90))[0]
+        self.assertEqual((round(x, 6), round(y, 6), z), (0, 1, 9))
+
+    def test_both_kinds_of_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "a.stl"
+            stl.write(path, TRIANGLE)
+            self.assertEqual(path.stat().st_size, 84 + 50)
+            self.assertEqual(struct.unpack_from("<I", path.read_bytes(), 80)[0], 1)
+            self.assertEqual(stl.read(path), TRIANGLE)
+            path.write_text("solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1.0e1 0 0\nvertex 0 20 30\nendloop\nendfacet")
+            self.assertEqual(stl.read(path), TRIANGLE)
+            for junk in (b"", b"not a model", path.read_bytes()[:-60]):
+                path.write_bytes(junk)
+                with self.assertRaises(ValueError):
+                    stl.read(path)

@@ -1,7 +1,8 @@
 ---
 name: review
-description: Inspect a design or sliced plate and report evidence for specific problems.
+description: Look for problems in a design or sliced file without changing it. Use when asked for a review, check or second opinion.
 ---
-Compare the original requirements with current geometry, interfaces, orientation and sliced output as applicable. Flag stale artifacts. Prioritize findings by consequence, identify the affected feature and recommend the smallest confirming test.
-
-For an explicitly requested independent review, give a separate available reviewer only the requirements and relevant artifacts. Respect sharing permissions. Reconcile findings against evidence. Disclose if independent review was unavailable. Keep review read-only unless edits were requested.
+1. Start from what the owner asked for, not from what the last AI said it did. Read PROJECT.md, the design script and the preview, and run `status`.
+2. Look for: wrong or missing sizes, weak layer direction, thin load paths, joints with no tested gap, supports that cannot be removed, things the checks cannot see.
+3. For a second opinion from another AI, give it the request and the files, not your conclusions. Ask before sending the owner's files to an outside service.
+4. Report the worst problem first, with the evidence and the smallest test that would settle it. Say what you did not check. Change nothing unless asked.
