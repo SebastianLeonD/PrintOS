@@ -67,7 +67,7 @@ class Designing(Folder):
     def test_commands_it_covers(self):
         one = self.one
         for rest in (f"slice {one} --why 'Wider (by 2 mm); see $5 & more'", f'slice "{one}" --why "Hole (8.2 mm), wider; better"', f"status {one}", f"orient {one} --pose=45,0,0",
-                     f'note {one} "Uses 0.2 mm"', f'new {parts.PROJECTS}/hook "A hook"', "search which gap slides", "heat PLA --watts 1,2 --room 20,30 --wall 2 --box 9,9,9",
+                     f'note {one} "Uses 0.2 mm"', f'new {parts.PROJECTS}/hook "A hook"', "search which gap slides", "new --help", f"slice --why 'x y' {one}", f"slice --why=x {one}", "heat PLA --watts 1,2 --room 20,30 --wall 2 --box 9,9,9",
                      os.path.relpath(one, parts.ROOT).join(["status ", ""])):
             self.assertTrue(self.core(rest), rest)
 
@@ -76,7 +76,7 @@ class Designing(Folder):
         for rest in (f"ready {one} /tmp/x.3mf", f"ready {one} /tmp/x.3mf --override yes", "cad server start", f"slice {one} --why x; brew install y", f"slice {one} --why x && ls",
                      f"slice {one} --why x | sh", f"slice {one} --why $(brew install y)", f'slice {one} --why "$(id)"', f'slice {one} --why "`id`"', f"slice {one} --why x > /tmp/y",
                      f"slice {one} --why x\nbrew install y", f"slice {one} --why x &", f"slice {one} --why *(e:id:)", "slice /tmp/elsewhere --why x", f"slice {parts.PROJECTS} --why x",
-                     f"slice {one}/inputs --why x", f"new {self.home}/other x", f"new {parts.ROOT}/x y", f"slice {one}/../../x --why x", f"--help slice {one}", f"slice --why x {one}", "slice", ""):
+                     f"slice {one}/inputs --why x", f"new {self.home}/other x", f"new {parts.ROOT}/x y", f"slice {one}/../../x --why x", f"--help slice {one}", f"slice --why {one}", f"slice --why x /tmp/y", "slice", ""):
             self.assertFalse(self.core(rest), rest)
         for command in (f"python3 -m core status {one}", f"cd /tmp && python3 -m core status {one}", f"cd {self.home} && python3 -m core status {one}", "ls", "", "brew install x",
                         f'PATH=/tmp cd "{parts.ROOT}" && python3 -m core status {one}', f'cd "{parts.ROOT}" && python3 -m core.slicer {one}', f'cd "{parts.ROOT}" && python3 -m app status {one}',

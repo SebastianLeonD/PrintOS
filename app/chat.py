@@ -24,7 +24,7 @@ REACHES = re.compile(r"\b(subprocess|system|popen|spawn\w*|exec\w*|eval|urllib\w
 TOLD = """You are the chat of the PrintOS app. The person types here, in a window or on a page, and sees your words, not your tool output.
 {where}
 Work in the PrintOS folder as its AGENTS.md says. Give each PrintOS command by itself in exactly this form, because the person can then approve it once
-for a whole answer: cd "{root}" && python3 -m core COMMAND ...
+for a whole answer: cd "{root}" && python3 -m core COMMAND PART ...
 Change files with Edit and Write. Never start, stop or send a print, and never open or control other programs. Download or install nothing without a yes.
 The app shows the part, its sizes and its checks by itself, so do not repeat those tables. Answer short and in plain words. Ask questions in your answer."""
 
@@ -63,8 +63,12 @@ def designing(tool, given):
     if os.path.realpath(words[1]) != str(parts.ROOT) or not os.path.isabs(words[1]):
         return False
     command, rest = words[5], words[6:]
-    if command in PLAIN:
+    if command in PLAIN or command in ON_A_PART and rest == ["--help"]:
         return True
+    if command == "slice" and rest[:1] == ["--why"]:
+        rest = rest[2:]
+    elif command == "slice" and rest and rest[0].startswith("--why="):
+        rest = rest[1:]
     if command not in ON_A_PART or not rest or rest[0].startswith("-"):
         return False
     project = parts.ROOT / rest[0]
@@ -83,7 +87,7 @@ def plainly(tool, given):
     if tool == "Write":
         return f"Write {name}", f"{path}\n{given.get('content', '')}"
     if tool in ("Read", "Grep", "Glob"):
-        return f"Look at {name}" if name else "Search the folder", ""
+        return f"Look at {name}" if name else "Search the folder", path or str(given.get("pattern", ""))
     return tool, json.dumps(given, indent=1, ensure_ascii=False)
 
 
@@ -150,7 +154,7 @@ class Chat:
                  f"They are on the first screen. If they describe a new object, start it with `new` in {parts.PROJECTS} before anything else.")
         words = [os.environ.get("PRINTOS_CLAUDE") or shutil.which("claude") or str(Path.home() / ".local/bin/claude"),
                  "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                 "--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--strict-mcp-config",
+                 "--permission-prompt-tool", "stdio", "--permission-mode", "manual", "--strict-mcp-config", "--add-dir", str(parts.ROOT),
                  "--disallowedTools", "AskUserQuestion,EnterPlanMode,ExitPlanMode,EnterWorktree",
                  "--append-system-prompt", TOLD.format(where=where, root=parts.ROOT)]
         return words + (["--resume", self.session] if self.session else [])
@@ -244,6 +248,9 @@ class Chat:
         if self.free and not warned and designing(tool, given):
             return self.reply(number, given, True)
         title, detail = plainly(tool, given)
+        with self.lock:
+            if self.events and self.events[-1]["who"] == "did" and self.events[-1]["text"] == title:
+                self.events.pop()  # the question says the same
         key = uuid.uuid4().hex
         self.waiting[key] = (number, given)
         self.add("ask", title, detail=detail, id=key, warn=str(request.get("decision_reason") or "") if warned else "",

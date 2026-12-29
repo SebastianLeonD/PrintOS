@@ -240,7 +240,7 @@ async function load() {
 }
 function go(name, back) {
   drafts[open] = typing.value; open = name; typing.value = drafts[open] || ''; grow(); hidden = false;
-  typing.placeholder = name ? 'Ask about this part, or say what to change' : 'Describe something to make';
+  typing.placeholder = name ? 'Ask, or say what to change' : 'Describe something to make';
   if (!back) history.pushState({ name }, '');
   $('#all').hidden = !name; side(); stage(); listen();
 }
