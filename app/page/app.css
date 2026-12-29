@@ -95,6 +95,10 @@ td,th{padding:5px 0 5px 12px;text-align:right;font-weight:500;vertical-align:bas
 td:first-child,th:first-child{text-align:left;padding-left:0}
 td+td{font:700 19px/1.2 var(--drawn);white-space:nowrap}
 th{color:var(--soft);font-size:14px;white-space:nowrap}
+.times h3{margin:14px 0 6px;font-size:inherit;font-weight:600}
+.times ul{margin:0 0 10px;padding:0;list-style:none}
+.times li{display:grid;grid-template-columns:1fr auto;gap:2px 14px;padding:5px 0}
+.times li i{grid-column:1/-1;height:10px;border-radius:2px;box-shadow:inset 0 0 0 1px var(--soft)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:5px 18px}
 dt{color:var(--soft)}
 dd{margin:0;font-weight:600}

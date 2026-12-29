@@ -1,7 +1,7 @@
 // What the printer really lays down, up to a height, and what an older version has that the newest has not. Both stand in place of the drawn part.
 import { box } from '/view.js';
 
-const COLOURS = [['Walls', '#f6f5ee'], ['Filling', '#e08a3c'], ['Top and bottom', '#cbb9ea'], ['Bridges, over open air', '#3b4a63'], ['Supports, to break off', '#c8327a'], ['Brim, to peel off', '#8d9a95']];
+export const COLOURS = [['Walls', '#f6f5ee'], ['Filling', '#e08a3c'], ['Top and bottom', '#cbb9ea'], ['Bridges, over open air', '#3b4a63'], ['Supports, to break off', '#c8327a'], ['Brim, to peel off', '#8d9a95']];
 const SAME = '#b9c2be', OLD = '#d9622b', NEW = '#7446c4';
 const MANY = 300000; // lines drawn at once. Above it only the upper layers have their inside, so a phone keeps up
 const MODELS = 64, LINE = 14; // bytes a line takes

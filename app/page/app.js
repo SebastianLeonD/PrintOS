@@ -4,6 +4,7 @@ import * as byHand from '/sizes.js';
 import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
 export { $, ask, button, el, oops };
 const { Print } = await import('/print.js').catch(() => ({})); // an app that was started before this file existed does not serve it
+const { times } = await import('/times.js').catch(() => ({})); // the same
 const { Tries, side: sideOf, laid } = await import('/try.js').catch(() => ({}));
 const { Look } = await import('/look.js').catch(() => ({}));
 const { Add } = await import('/add.js').catch(() => ({}));
@@ -162,6 +163,10 @@ function tall(high) { const s = $('#height input'), show = () => { const m = pri
 
 // ---- the job sheet: what it is, what to do next, the facts, then the talk
 const fold = (name, sum, ...inside) => { const d = el('details'); d.append(el('summary', '', name, el('span', '', sum)), el('div', '', null, ...inside)); d.dataset.name = name; return d; };
+function printing(sum, p, run, ...facts) { // the fold about the print of one version
+  const t = times?.({ el, length, ask }, p.name, run), d = fold('Print', sum, ...facts, ...(t ? [t.place] : []));
+  d.ontoggle = () => { if (d.open) t?.open(); }; return d;
+}
 const pairs = (rows) => { const d = el('dl'); for (const [a, b] of rows) if (b != null && b !== '') d.append(el('dt', '', a), el('dd', '', String(b))); return d; };
 const row = (title, text, act, cls = '') => { const b = button(`item ${cls}`, '', act); b.append(el('b', '', title), el('span', 'quiet', text)); return b; };
 const NEXT = { ready: 'Print it, then say how it came out.', checked: 'Passed. Get it ready, or put it away.', blocked: 'Something has to be fixed first.', empty: 'Say in its chat what is missing.', broken: 'Its records can\'t be read.' };
@@ -208,7 +213,7 @@ function past(h, s, p, v) { // nothing here can act on the newest version
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', 'verdict', `You are looking at version ${number(v.run)} of ${number(p.versions[0].run)}`),
     el('div', 'acts', null, button('main', `Back to version ${number(p.shape)}${p.shape === p.versions[0].run ? ', the newest' : ''}`, () => see(''))));
   s.append(...onDesk(p, v.run, v.models));
-  const f = el('div'); f.id = 'folds'; s.append(f); f.append(versions(p)); f.firstChild.open = true;
+  const f = el('div'); f.id = 'folds'; s.append(f); f.append(versions(p)); f.firstChild.open = true; if (times && v.lines) f.append(printing('', p, v.run));
 }
 const onDesk = (p, run, models) => models?.length ? desk?.(p, run, () => shape({ ...p, shape: run, models }), fine) || [] : [];
 const versions = (p) => fold('Versions', p.versions.length, ...p.versions.map((v) => versionRow(p, v)));
@@ -246,7 +251,7 @@ function about(h, s, p) {
   } else if (p.run && p.state !== 'blocked') f.append(fold('Sizes', 'none written down', el('p', '', 'Nobody wrote down a size for this part, so none was compared with what you asked for.')));
   if (p.tests && p.run) f.append(fold('Tests', `${Object.values(p.tests).filter(Boolean).length} of 2 done`, pairs([['Strength', p.tests.strength || 'Never run on this version'], ['Moving parts', p.tests.motion || 'Never run on this version']]),
     ...(p.shows?.again || []).map((k) => el('p', 'quiet', k === 'motion' ? 'Run the moving parts test again to see it move here.' : 'Run the strength test again to see its weak spots here.'))));
-  if (p.minutes) f.append(fold('Print', `${length(p.minutes)}, ${p.grams} g`, pairs([['File', p.file], ['Supports', p.support ? `${p.support} g` : 'none'], ['Walls', p.settings.wall_loops], ['Infill', p.settings.sparse_infill_density], ['Bambu warns', p.warnings.join(' ')]])));
+  if (p.minutes) f.append(printing(`${length(p.minutes)}, ${p.grams} g`, p, p.run, pairs([['File', p.file], ['Supports', p.support ? `${p.support} g` : 'none'], ['Walls', p.settings.wall_loops], ['Infill', p.settings.sparse_infill_density], ['Bambu warns', p.warnings.join(' ')]])));
   if (p.versions.length) f.append(versions(p));
   if (p.log.length) f.append(fold('Notes', p.log.length, ...p.log.map((l) => el('p', '', `${date(l.date)}${l.run ? `, version ${+l.run.slice(4)}` : ''}: ${l.text}`))));
   if (p.state !== 'broken') s.append(el('div', 'acts', null, button('other', p.away ? 'Take out again' : 'Put away', () => act('/api/away', { name: p.name, away: !p.away }).then(() => go('')))));

@@ -50,7 +50,7 @@ python3 -m core ready ../Projects/clip ~/Desktop/clip.3mf
 python3 -m core note ../Projects/clip "holds well, a bit tight" --result
 python3 -m core search "what gap for a sliding joint"
 ```
-`orient` slices the part in each pose and compares them. For an upside-down L shape:
+`orient` slices the part standing on each side, and on its largest slanted faces, and compares them. For an upside-down L shape:
 
 ```text
 rotate x,y,z     minutes   grams  support g  loose mm  bridge mm  checks

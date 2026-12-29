@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 import shutil
 import struct
@@ -452,7 +453,7 @@ class Project(Workbench):
     def test_orient_leaves_out_the_same_pose_spun_on_the_plate(self):
         self.start(rotate=[0, 0, 90])
         poses = [line.split("  ")[0].strip() for line in self.run_("orient").splitlines() if line[:1] in "-0123456789"]
-        self.assertEqual(len(poses), 6, poses)  # its own, and five that stand on another side
+        self.assertEqual(len(poses), 7, poses)  # its own, five that stand on another side, and the slant of the triangle
         self.assertIn("0,0,90", poses)
         self.assertNotIn("0,0,0", poses)
 
@@ -463,6 +464,60 @@ class Project(Workbench):
             self.assertRegex(table, rf"(?m)^{pose} .*passed$")
         self.assertFalse((self.p / "runs").exists())
         self.assertIn("fake slicer failure", self.run_("orient", FAKE_FAIL="1"))
+
+
+    def test_orient_also_lays_the_large_slanted_faces_down(self):
+        self.start()
+        # A wedge 30 wide and 40 high, 20 deep: its slanted side is 50 x 20 and looks out along 4, 0, 3. No quarter turn lays that down.
+        wedge = prism([(0, 0), (30, 0), (0, 40)], 20)
+        stl.write(self.p / "inputs/clip.stl", wedge)
+        self.config(sizes=[])
+        poses = [line.split("  ")[0].strip() for line in self.run_("orient").splitlines() if line[:1] in "-0123456789"]
+        self.assertEqual(len(poses), 7, poses)
+        self.assertIn("180.0,53.13,0", poses)
+        self.assertAlmostEqual(lying(stl.turn(wedge, (180, 53.13, 0))), 1000, delta=0.1)
+        again = [line for line in self.run_("orient", "--pose=180,53.13,0").splitlines() if "53.13" in line]
+        self.assertEqual(len(again), 1, again)  # not once more because the owner named it too
+
+    def test_faces_that_can_lie_on_the_plate(self):
+        def poses(*shapes):
+            files = [self.root / f"{i}.stl" for i in range(len(shapes))]
+            for file, points in zip(files, shapes):
+                stl.write(file, points)
+            return printos.on_a_face(files)
+        leaning = stl.turn(box((0, 40), (0, 30), (0, 10)), (20, 35, 50))
+        found = poses(leaning)
+        self.assertEqual(len(found), 6)
+        for pose, area, high in zip(found, (1200, 1200, 400, 400, 300, 300), (10, 10, 30, 30, 40, 40)):
+            down = stl.turn(leaning, pose)
+            self.assertAlmostEqual(lying(down), area, delta=1)
+            self.assertAlmostEqual(stl.size(down)[2], high, delta=0.03)
+        # A V-shaped groove from edge to edge: its sides are 5 x sqrt(2) wide and look out, but nothing can lie on them.
+        groove = prism([(20, 5), (15, 10), (0, 10), (0, 0), (40, 0), (40, 10), (25, 10)], 30)
+        self.assertEqual(len(poses(groove)), 6)
+        self.assertEqual(max(lying(stl.turn(groove, p)) for p in poses(groove)), 1200)
+        # A round bar of 40 strips has only its two ends, and a chamfer of 1 x 1 is under a tenth of the largest face.
+        ring = [(10 * math.cos(math.tau * i / 40), 10 * math.sin(math.tau * i / 40)) for i in range(40)]
+        self.assertEqual(sorted(poses(prism(ring, 40))), [(-90, 0, 0), (90, 0, 0)])
+        self.assertEqual(len(poses(prism([(0, 0), (39, 0), (40, 1), (40, 30), (0, 30)], 20))), 6)
+        # Of several models the largest face counts, whichever has it.
+        self.assertEqual(poses(box((0, 5), (0, 5), (0, 5)), prism([(0, 0), (30, 0), (0, 40)], 20))[0], (180, 53.13, 0))
+
+
+def prism(outline, deep):
+    """Between y 0 and `deep`, from an outline in x and z that goes round against the clock and can be seen whole from its first corner."""
+    near, far, out = [(x, 0, z) for x, z in outline], [(x, deep, z) for x, z in outline], []
+    for i in range(1, len(outline) - 1):
+        out += [near[0], near[i], near[i + 1], far[0], far[i + 1], far[i]]
+    for i in range(len(outline)):
+        out += [near[i - 1], far[i - 1], far[i], near[i - 1], far[i], near[i]]
+    return out
+
+
+def lying(points):
+    """How much of its surface touches the plate."""
+    flat = [t for t in zip(points[::3], points[1::3], points[2::3]) if max(p[2] for p in t) < 0.05]
+    return sum(abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2 for a, b, c in flat)
 
 
 def box(x, y, z, inside_out=False):
