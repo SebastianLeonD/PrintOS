@@ -407,7 +407,7 @@ def ready(project, config, target, reason):
             copy.replace(target)
     finally:
         copy.unlink(missing_ok=True)
-    log(project, kind="ready", run=folder.name, text=target.name)
+    log(project, kind="ready", run=folder.name, text=target.name, path=str(target))
     print(f"Copied to {target}. Nothing was sent to the printer.")
     print("\n".join(summary(record(folder))))
     done = {event["kind"] for event in history(project) if event.get("run") == folder.name}

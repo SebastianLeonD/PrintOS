@@ -76,7 +76,7 @@ class Designing(Folder):
         for rest in (f"ready {one} /tmp/x.3mf", f"ready {one} /tmp/x.3mf --override yes", "cad server start", f"slice {one} --why x; brew install y", f"slice {one} --why x && ls",
                      f"slice {one} --why x | sh", f"slice {one} --why $(brew install y)", f'slice {one} --why "$(id)"', f'slice {one} --why "`id`"', f"slice {one} --why x > /tmp/y",
                      f"slice {one} --why x\nbrew install y", f"slice {one} --why x &", f"slice {one} --why *(e:id:)", "slice /tmp/elsewhere --why x", f"slice {parts.PROJECTS} --why x",
-                     f"slice {one}/inputs --why x", f"new {self.home}/other x", f"new {parts.ROOT}/x y", f"slice {one}/../../x --why x", f"--help slice {one}", f"slice --why {one}", f"slice --why x /tmp/y", "slice", ""):
+                     f"slice {one}/inputs --why x", f"new {self.home}/other x", f"new {parts.ROOT}/x y", f"slice {one}/../../x --why x", f"--help slice {one}", f"slice --why {one}", f"status =ls", f"heat =ls", f"note {one} =ls", f"slice --why x /tmp/y", "slice", ""):
             self.assertFalse(self.core(rest), rest)
         for command in (f"python3 -m core status {one}", f"cd /tmp && python3 -m core status {one}", f"cd {self.home} && python3 -m core status {one}", "ls", "", "brew install x",
                         f'PATH=/tmp cd "{parts.ROOT}" && python3 -m core status {one}', f'cd "{parts.ROOT}" && python3 -m core.slicer {one}', f'cd "{parts.ROOT}" && python3 -m app status {one}',
@@ -85,13 +85,19 @@ class Designing(Folder):
 
     def test_a_build_command_that_does_more_than_run_the_script_asks(self):
         for build, good in ((["cad", "run", "make.py"], True), (["python3", "make.py"], True), ([], True), (["brew", "install", "x"], False), (["cad", "run", "--with", "x", "make.py"], False),
-                            (["sh", "-c", "x"], False), (["python3", "-c", "x"], False), (["python3", "../make.py"], False), (["uv", "run", "make.py"], False), (["python3"], False)):
+                            (["sh", "-c", "x"], False), (["python3", "-c", "x"], False), (["python3", "../make.py"], False), (["uv", "run", "make.py"], False), (["python3"], False), (["python3", "-cx.py"], False), (["cad", "run", "-wx.py"], False)):
             printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(build=build))
-            for command in ("slice", "orient", "strength", "motion"):
-                self.assertEqual(self.core(f"{command} {self.one} --why x"), good, (command, build))
+            for command in ("slice {} --why x", "orient {}", "strength {} a.step load.json", "motion {} make.py hinge"):
+                self.assertEqual(self.core(command.format(self.one)), good, (command, build))
             self.assertTrue(self.core(f"status {self.one}"))
+        printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(build=["python3", "make.py"]))
+        self.assertTrue(self.core(f"motion {self.one} make.py hinge --gap 0.2"))
+        self.assertFalse(self.core(f"motion {self.one} ../../x.py hinge"))
+        (self.one / "inputs/make.py").symlink_to("/tmp/other.py")
+        self.assertFalse(self.core(f"slice {self.one} --why x"))
         (self.one / "project.json").write_text("{")
         self.assertFalse(self.core(f"slice {self.one} --why x"))
+        self.assertFalse(chat.designing("Bash", dict(command=f'cd "{parts.ROOT}" && python3 -m core status {self.one}', dangerouslyDisableSandbox=True)))
 
     def test_files_it_covers(self):
         one = self.one
@@ -99,18 +105,34 @@ class Designing(Folder):
         for path, good in ((one / "inputs/make.py", True), (one / "inputs/deep/er.py", True), (one / "project.json", True), (one / "log.json", False), (one / "runs/run-0001/run.json", False),
                            (one / "inputs/../../../x.py", False), (one / "inputs/out/x.py", False), (one / "inputs/.hidden", False), (one / "inputs/uv.toml", False), (one / "inputs", False),
                            (parts.PROJECTS / "project.json", False), (self.home / "AGENTS.md", False), (parts.ROOT / "core/check.py", False), ("make.py", False)):
-            self.assertEqual(chat.designing("Write", dict(file_path=str(path), content="width = 3")), good, path)
-            self.assertEqual(chat.designing("Edit", dict(file_path=str(path), old_string="a", new_string="b")), good, path)
-        for text in ("import subprocess", "os.system('x')", "from urllib.request import urlopen", "shutil.rmtree('/')", "__import__('os')", "Path('x').unlink()", "eval('1')"):
-            self.assertFalse(chat.designing("Write", dict(file_path=str(one / "inputs/make.py"), content=text)), text)
-            self.assertFalse(chat.designing("Edit", dict(file_path=str(one / "inputs/make.py"), old_string="", new_string=text)), text)
+            text = (one / "project.json").read_text() if str(path).endswith("json") else "width = 3"
+            self.assertEqual(chat.designing("Write", dict(file_path=str(path), content=text)), good, path)
+        for name in ("run.sh", "x.pth", "A.TOML", "make"):
+            self.assertFalse(chat.designing("Write", dict(file_path=str(one / "inputs" / name), content="")), name)
+        (one / "inputs/can.py").write_text("")
+        script = one / "inputs/make.py"
+        for text, good in (("import subprocess", False), ("os.system('x')", False), ("from urllib.request import urlopen", False), ("shutil.rmtree('/')", False), ("__import__('os')", False),
+                           ("from pathlib import Path", False), ("eval('1')", False), ("import \uff53ubprocess", False), ("math.\uff53ystem('x')", False), ("import json\njson.codecs.open('x')", False),
+                           ("import random\nrandom._os", False), ("import pty", False), ("().__class__", False), ("from math import os", False), ("import cad.os", False), ("getattr(a, 'b')", False),
+                           ("open('x', 'w')", False), ("part.export('/tmp/x.stl')", False), ("part.export('../x.stl')", False), ("# /// script\n# dependencies = ['x']\n# ///", False), ("width = ", False),
+                           ("import math\nimport build123d as bd\nfrom cad import model\nfrom can import can\n# remove the sharp edge of the coordinate system\n"
+                            "@model\ndef a():\n    return bd.Box(1, 2, 3)\nif __name__ == '__main__':\n    a().export('a.stl')\n", True)):
+            self.assertEqual(chat.designing("Write", dict(file_path=str(script), content=text)), good, text)
+            script.write_text("X")
+            self.assertEqual(chat.designing("Edit", dict(file_path=str(script), old_string="X", new_string=text)), good, text)
+        script.write_text("import subXprocess")
+        self.assertFalse(chat.designing("Edit", dict(file_path=str(script), old_string="X", new_string="")))  # completes a word
+        config = one / "project.json"
+        self.assertFalse(chat.designing("Edit", dict(file_path=str(config), old_string='"python3"', new_string='"sh"')))
+        self.assertTrue(chat.designing("Edit", dict(file_path=str(config), old_string='"15%"', new_string='"20%"')))
         for tool in ("WebFetch", "Agent", "NotebookEdit", "mcp__x__y", "bash"):
             self.assertFalse(chat.designing(tool, dict(file_path=str(one / "inputs/make.py"), content="", command="ls")), tool)
-        for given in ({}, dict(file_path=None, content=""), dict(file_path=str(one / "inputs/a.py")), dict(file_path=str(one / "inputs/a.py"), content=3)):
-            self.assertFalse(chat.designing("Write", given), given)
+        for given in (None, [], "x", 5, dict(file_path="/\ud800", content=""), dict(file_path="/a\0b", content=""), {}, dict(file_path=None, content=""), dict(file_path=str(one / "inputs/a.py")), dict(file_path=str(one / "inputs/a.py"), content=3)):
+            for tool in ("Write", "Edit", "Bash"):
+                self.assertFalse(chat.designing(tool, given), given)
 
 
-class Page(Folder):
+class Served(Folder):
     def setUp(self):
         super().setUp()
         self.app = App()
@@ -120,6 +142,8 @@ class Page(Folder):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
 
+
+class Page(Served):
     def ask(self, method, path, body=None, **headers):
         c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         self.addCleanup(c.close)
@@ -287,7 +311,7 @@ class Page(Folder):
         (self.home / "Prints/01 One.3mf").write_bytes(b"sliced")
         self.assertEqual((self.show()["state"], self.show()["file"]), ("ready", "01 One.3mf"))
         with mock.patch.object(printos, "report"):
-            self.ask("POST", "/api/result", dict(name="one", text="It works"))
+            self.ask("POST", "/api/result", dict(name="one", run="run-0001", text="It works"))
         self.assertEqual((self.show()["state"], self.show()["result"]["text"]), ("printed", "It works"))
         self.assertEqual(self.show(problems=["Bridge"])["state"], "blocked")
         (self.one / "project.json").write_text("{")
@@ -305,6 +329,72 @@ class Page(Folder):
         printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(settings=dict(wall_loops=6)))
         self.run_of(self.one, 4)
         self.assertEqual(self.show()["state"], "checked")
+        self.run_of(self.one, 5)
+        printos.log(self.one, kind="result", run="run-0004", text="Works")
+        self.assertEqual(self.show()["state"], "printed")
+        self.run_of(self.one, 6, inputs=dict(choices=printos.load(self.one), profile={}, presets="new"))
+        self.assertEqual(self.show()["state"], "checked")  # Bambu's own preset changed
+
+    def test_a_result_goes_to_the_version_that_was_looked_at(self):
+        self.run_of(self.one, 1)
+        self.run_of(self.one, 2)
+        for run in ("run-0001", "run-0002"):
+            printos.log(self.one, kind="ready", run=run, text="01 One.3mf")
+        with mock.patch.object(printos, "report"):
+            self.assertEqual(self.ask("POST", "/api/result", dict(name="one", run="run-0001", text="Too tight"))[0], 200)
+            for run in ("run-0003", None):
+                self.assertEqual(self.ask("POST", "/api/result", dict(name="one", run=run, text="x"))[0], 400)
+        self.assertEqual([e["run"] for e in printos.history(self.one) if e["kind"] == "result"], ["run-0001"])
+
+    def test_a_file_handed_over_anywhere_is_found(self):
+        self.run_of(self.one, 1, sha256=printos.hashlib.sha256(b"sliced").hexdigest())
+        far = self.home / "a/b/c"
+        far.mkdir(parents=True)
+        (far / "x.3mf").write_bytes(b"sliced")
+        printos.log(self.one, kind="ready", run="run-0001", text="x.3mf", path=str(far / "x.3mf"))
+        self.assertEqual(self.show()["state"], "ready")
+        (far / "x.3mf").unlink()
+        self.assertEqual(self.show()["state"], "checked")
+
+    def test_an_old_version_keeps_its_own_models(self):
+        self.run_of(self.one, 1)
+        printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(models=["b.stl"]))
+        self.run_of(self.one, 2, stl=None, state="failed", problems=["x"])
+        said = self.show(stale=["x"])
+        self.assertEqual((said["shape"], said["models"]), ("run-0001", ["a.stl"]))
+        self.assertEqual(self.ask("GET", "/api/model?name=one&run=run-0001")[0], 200)
+
+    def test_stop_before_claude_has_started(self):
+        real, held = chat.subprocess.Popen, threading.Event()
+
+        def late(*a, **k):
+            held.wait(5)
+            return real(*a, **k)
+        with mock.patch.object(chat.subprocess, "Popen", late):
+            self.ask("POST", "/api/send", dict(name="one", text="deaf"))
+            self.ask("POST", "/api/stop", dict(name="one"))
+            held.set()
+            self.assertEqual(self.talk("one")["events"][-1], dict(who="note", text="Stopped"))
+
+    def test_quitting_ends_the_slice_too(self):
+        parts.DATA.mkdir(exist_ok=True)
+        script = 'import os,time\nfrom app import __main__ as a, parts\nimport subprocess as s\nreal=s.Popen\nparts.subprocess.Popen=lambda *x,**k: real(["sh","-c","sleep 60 & echo $! > data/child; wait"],**{**k,"cwd":parts.HOME})\n' \
+                 'parts.slice_again("one","x",lambda: None)\ntime.sleep(.5)\na.main()'
+        env = os.environ | dict(PRINTOS_FOLDER=str(self.home), PRINTOS_APP_DATA=str(self.home / "data"))
+        p = chat.subprocess.Popen([sys.executable, "-c", script, "--window"], cwd=parts.ROOT, env=env, stdin=-1, stdout=-1, text=True)
+        self.assertIn("http://127.0.0.1:", p.stdout.readline())
+        child = int((parts.DATA / "child").read_text())
+        os.kill(child, 0)
+        p.stdin.close()
+        p.wait(10)
+        p.stdout.close()
+        for _ in range(100):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.02)
+        self.fail("the slice outlived the app")
 
     def test_a_failed_version_keeps_the_last_shape_and_says_so(self):
         self.run_of(self.one, 1)
@@ -336,9 +426,10 @@ class Page(Folder):
             (self.home / "Prints").mkdir()
             (self.home / "Prints/01 One.3mf").write_bytes(b"sliced")
             printos.log(self.one, kind="ready", run="run-0001", text="01 One.3mf")
+            self.assertEqual(self.ask("POST", "/api/open", dict(name="one", run="run-0000"))[0], 400)
             for stale, code in ((["Slice again"], 400), ([], 200)):
                 with mock.patch.object(printos, "status", return_value=(printos.runs(self.one)[-1], stale, [])):
-                    self.assertEqual(self.ask("POST", "/api/open", dict(name="one"))[0], code)
+                    self.assertEqual(self.ask("POST", "/api/open", dict(name="one", run="run-0001"))[0], code)
             self.assertEqual([c.args[0] for c in run.call_args_list], [["open", "-a", "BambuStudio", str(self.home / "Prints/01 One.3mf")]])
 
     def test_slicing_happens_once_at_a_time_and_says_why_it_failed(self):
@@ -347,8 +438,11 @@ class Page(Folder):
         def slow(*a, **k):
             go.wait(10)
             self.words, self.env = a[0], k["env"]
-            return mock.Mock(returncode=1, stderr="No room")
-        with mock.patch.object(parts.subprocess, "run", slow):
+            process = mock.MagicMock(returncode=1)
+            process.__enter__.return_value = process
+            process.communicate.return_value = ("", "No room")
+            return process
+        with mock.patch.object(parts.subprocess, "Popen", slow):
             self.assertEqual(self.ask("POST", "/api/slice", dict(name="one", text="--bad"))[0], 200)
             self.assertEqual(self.ask("POST", "/api/slice", dict(name="one"))[0], 400)
             self.assertEqual(self.ask("GET", "/api/busy")[1], dict(busy=["one"]))

@@ -1,25 +1,40 @@
 """Opens the real page in a hidden Chrome, where there is one."""
 import re
+import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from app import __main__ as server
 from core import __main__ as printos
-from test_app import Page as Served
+import test_app
 
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
 @unittest.skipUnless(CHROME.exists(), "needs Chrome")
-class Opened(unittest.TestCase):
-    setUp, part, run_of, show = Served.setUp, Served.part, Served.run_of, Served.show
+class Opened(test_app.Served):
 
     def dom(self, key):
+        """The page as it stands after two seconds: Chrome writes it out once a slow picture has come."""
+        served = self.server.RequestHandlerClass
+
+        class Slow(served):
+            def do_GET(self):
+                if self.path == "/slow":
+                    time.sleep(2)
+                super().do_GET()
+        self.server.RequestHandlerClass = Slow
         with tempfile.TemporaryDirectory() as d:
-            url = f"http://127.0.0.1:{self.server.server_port}/#{key}"
-            return subprocess.run([CHROME, "--headless=new", f"--user-data-dir={d}", "--no-first-run", "--timeout=2500", "--dump-dom", url],
-                                  capture_output=True, text=True, timeout=60).stdout
+            page = Path(d) / "page"
+            shutil.copytree(server.PAGE, page)
+            page.joinpath("index.html").write_text((page / "index.html").read_text() + '<img src="/slow" alt="">')
+            with mock.patch.object(server, "PAGE", page):
+                return subprocess.run([CHROME, "--headless=new", f"--user-data-dir={d}/chrome", "--no-first-run", "--dump-dom",
+                                       f"http://127.0.0.1:{self.server.server_port}/#{key}"], capture_output=True, text=True, timeout=60).stdout
 
     def test_it_shows_the_parts_and_text_can_not_act(self):
         bad = "<img src=x onerror=\"document.title='acted'\"><script>document.title='acted'</script>"

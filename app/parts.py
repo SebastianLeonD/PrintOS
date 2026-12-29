@@ -19,7 +19,7 @@ PROJECTS = HOME / "Projects"
 DATA = Path(os.environ.get("PRINTOS_APP_DATA") or Path.home() / ".printos/app")
 ASKED = re.compile(r"(.*): asked ([\d.]+) mm, measured ([\d.]+) mm along [XYZ] \((?:gap|plastic|whole model)\)(.*)", re.S)
 CODE = hashlib.sha256(b"".join(p.read_bytes() for p in sorted((ROOT / "core").glob("*.py")))).hexdigest()
-jobs, turned, guard, slow = {}, {}, threading.Lock(), printos.check
+jobs, slicing, turned, guard, slow = {}, {}, {}, threading.Lock(), printos.check
 
 
 def remembered(plate, want, count):
@@ -48,9 +48,14 @@ def names():
     return sorted(p.parent.name for p in PROJECTS.glob("*/project.json") if not p.parent.name.startswith("."))
 
 
-def drawn(project, config, folder):
+def chosen(project, folder):
+    """The choices a version was made with. Those of today may name other models."""
+    return (printos.record(folder).get("inputs") or {}).get("choices") or printos.load(project)
+
+
+def drawn(project, folder):
     """The model files of a version, or None if it stopped before they were made."""
-    files = [folder / "source" / m for m in config["models"]]
+    files = [folder / "source" / m for m in chosen(project, folder)["models"]]
     return files if files and all(f.is_file() for f in files) else None
 
 
@@ -59,7 +64,7 @@ def same_print(project, one, other):
     a, b = (printos.record(project / "runs" / n) for n in (one, other))
     if a["state"] != "done" or b["state"] != "done":
         return False
-    first, second = (({k: r["inputs"]["choices"].get(k) for k in ("models", "rotate", "settings")}, r["inputs"]["profile"]) for r in (a, b))
+    first, second = (({k: r["inputs"]["choices"].get(k) for k in ("models", "rotate", "settings")}, r["inputs"]["profile"], r["inputs"].get("presets")) for r in (a, b))
     if first != second:
         return False
     pairs = [[project / "runs" / n / "source" / m for n in (one, other)] for m in first[0]["models"]]
@@ -68,14 +73,12 @@ def same_print(project, one, other):
 
 def handed(project, folder):
     """The file the owner prints from, if it still is exactly this version."""
-    names = [e["text"] for e in printos.history(project) if e["kind"] == "ready" and e.get("run") == folder.name]
-    if not names:
+    copies = [e for e in printos.history(project) if e["kind"] == "ready" and e.get("run") == folder.name]
+    if not copies:
         return None
-    wanted = printos.record(folder).get("sha256")
-    for path in HOME.glob("*/*.3mf"):
-        if path.name == names[-1] and printos.digest(path) == wanted:
-            return path
-    return None
+    # Older handovers did not write down where to.
+    places = [Path(copies[-1]["path"])] if copies[-1].get("path") else [p for p in HOME.glob("*/*.3mf") if p.name == copies[-1]["text"]]
+    return next((p for p in places if p.is_file() and printos.digest(p) == printos.record(folder).get("sha256")), None)
 
 
 def show(name):
@@ -102,7 +105,7 @@ def told(project):
     else:
         state, why = "printed" if counts else "ready" if file else "checked", []
     # The newest version that has a shape: a failed one must not empty the plate.
-    shaped = next((f for f in reversed(printos.runs(project)) if drawn(project, config, f)), None)
+    shaped = next((f for f in reversed(printos.runs(project)) if drawn(project, f)), None)
     sizes = [ASKED.fullmatch(line) for line in run.get("measured") or []]
     facts, choices = run.get("facts") or {}, (run.get("inputs") or {}).get("choices") or config
     return dict(
@@ -114,7 +117,7 @@ def told(project):
         tests={kind: next((e["text"] for e in reversed(events) if e["kind"] == kind and folder and e.get("run") == folder.name), None)
                for kind in ("strength", "motion")},
         minutes=facts.get("minutes"), grams=facts.get("grams"), support=facts.get("support_grams"), warnings=facts.get("warnings", []),
-        settings=choices["settings"], models=config["models"] if shaped else [], shape=shaped.name if shaped else None,
+        settings=choices["settings"], models=chosen(project, shaped)["models"] if shaped else [], shape=shaped.name if shaped else None,
         log=[dict(date=e["date"], kind=e["kind"], text=e["text"], run=e.get("run")) for e in reversed(events)],
         versions=[dict(run=f.name, date=r["date"], state=r["state"], why=r["why"], problems=len(r.get("problems") or []))
                   for f in reversed(printos.runs(project)) for r in [printos.record(f)]])
@@ -125,11 +128,11 @@ def model(name, run, index):
     project = folder_of(name)
     if run not in [f.name for f in printos.runs(project)]:
         raise ValueError("That version is not there")
-    config, folder = printos.load(project), project / "runs" / run
-    path = (folder / "source" / config["models"][index]).resolve()
+    folder = project / "runs" / run
+    choices = chosen(project, folder)
+    path = (folder / "source" / choices["models"][index]).resolve()
     if not path.is_relative_to(folder.resolve()) or path.suffix.lower() != ".stl":
         raise ValueError("That is not a model of this part")
-    choices = (printos.record(folder).get("inputs") or {}).get("choices") or config
     key = (path, path.stat().st_mtime_ns, tuple(choices["rotate"]))
     if key not in turned:
         points = stl.turn(stl.read(path), choices["rotate"])
@@ -141,11 +144,12 @@ def model(name, run, index):
     return turned[key]
 
 
-def write(name, kind, text):
-    """Add to the log the way `note` does: a result belongs to the version that was handed over."""
+def write(name, kind, text, run=None):
+    """Add to the log. A result belongs to the version the owner was looking at, which must have been handed over."""
     project = folder_of(name)
-    latest = printos.runs(project)[-1].name if printos.runs(project) else None
-    printos.log(project, kind=kind, text=text, run=kind == "result" and printos.handed_over(project)[0] or latest)
+    if kind == "result" and run not in [e["run"] for e in printos.history(project) if e["kind"] == "ready"]:
+        raise ValueError("That version was never handed over for printing")
+    printos.log(project, kind=kind, text=text, run=run)
     printos.report(project, printos.load(project))
 
 
@@ -157,12 +161,16 @@ def slice_again(name, why, done):
         jobs[name] = dict(busy=True, began=time.time(), text="")
 
     def work():
+        before = len(printos.runs(project))
         try:
-            out = subprocess.run([sys.executable, "-m", "core", "slice", str(project), f"--why={why}"], cwd=ROOT, capture_output=True,
-                                 text=True, env=os.environ | {"UV_OFFLINE": "1"})
-            text = "" if out.returncode == 0 else out.stderr.strip()[-1500:]
+            with subprocess.Popen([sys.executable, "-m", "core", "slice", str(project), f"--why={why}"], cwd=ROOT, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE, text=True, env=os.environ | {"UV_OFFLINE": "1"}, start_new_session=True) as process:
+                slicing[name] = process
+                text = process.communicate()[1].strip()[-1500:]
+            text = "" if process.returncode == 0 or len(printos.runs(project)) > before else text  # a new version says itself what is wrong
         except OSError as exc:
             text = str(exc)
+        slicing.pop(name, None)
         jobs[name] = dict(busy=False, text=text)
         done()
     threading.Thread(target=work, daemon=True).start()

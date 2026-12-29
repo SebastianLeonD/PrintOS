@@ -1,4 +1,5 @@
 """The app's own chat: the signed-in `claude` program at work in the private folder, asking the owner before it changes anything."""
+import ast
 import json
 import os
 import re
@@ -16,11 +17,14 @@ from core import __main__ as printos
 PLAIN = {"search", "heat", "clip"}  # these only answer
 ON_A_PART = {"new", "status", "note", "slice", "orient", "strength", "motion"}
 BUILDS = {"slice", "orient", "strength", "motion"}  # these run the design script
-WORD = r"""(?:[\w./:,+@%=-]|'[^']*'|"[^"$`\\!]*")+"""  # nothing the shell would act on: no variables, chains, patterns or redirects
+# Nothing the shell would act on: no variables, chains, patterns or redirects, and no word that starts with = (zsh looks that one up).
+WORD = r"""(?!=)(?:[\w./:,+@%=-]|'[^']*'|"[^"$`\\!]*")+"""
 COMMAND = re.compile(rf"cd ({WORD}) && (python3 -m core(?: {WORD})+)")
-# A design script draws. One that reaches for these does something else as well, so the owner sees it first.
-REACHES = re.compile(r"\b(subprocess|system|popen|spawn\w*|exec\w*|eval|urllib\w*|requests|httpx?|socket|ftplib|importlib|__import__|"
-                     r"shutil|unlink|rmtree|rmdir|remove|rename|replace|ctypes|pip|brew|curl|wget|cadpy_download)\b", re.I)
+SCRIPT = re.compile(r"\w[\w-]*\.py")
+# What a script that only draws needs. One that uses more is shown to the owner first.
+DRAWS_WITH = {"math", "cad", "build123d", "cadquery", "numpy", "functools", "itertools", "collections", "dataclasses", "typing", "copy", "random", "json", "__future__"}
+REACHES = {"eval", "exec", "compile", "getattr", "setattr", "delattr", "vars", "globals", "locals", "open", "input", "breakpoint", "os", "sys", "subprocess", "shutil", "system",
+           "builtins", "modules", "importlib", "pathlib", "Path", "codecs", "ctypeslib", "f2py", "load", "fromfile", "tofile", "save", "savetxt", "memmap"}
 TOLD = """You are the chat of the PrintOS app. The person types here, in a window or on a page, and sees your words, not your tool output.
 {where}
 Work in the PrintOS folder as its AGENTS.md says. Give each PrintOS command by itself in exactly this form, because the person can then approve it once
@@ -35,26 +39,71 @@ def inside(path):
     return path.relative_to(parts.PROJECTS).parts if path.is_relative_to(parts.PROJECTS) else ()
 
 
-def tame(project):
-    """Whether project.json builds by running one of the part's own scripts, and adds no packages."""
-    try:
-        build = printos.load(project)["build"]
-    except (OSError, ValueError, KeyError):
+def tame(build):
+    """Whether a build command only runs one of the part's own scripts, and adds no packages."""
+    return build == [] or (isinstance(build, list) and build[:-1] in (["cad", "run"], ["python3"]) and isinstance(build[-1], str) and bool(SCRIPT.fullmatch(build[-1])))
+
+
+def draws(text, folder):
+    """Whether a design script only draws, as far as reading it can tell. Python itself reads it, so odd spelling hides nothing."""
+    if "# ///" in text:  # a list of packages to fetch
         return False
-    script = r"[\w-]+\.py"
-    return not build or (len(build) in (2, 3) and build[:-1] in (["cad", "run"], ["python3"]) and bool(re.fullmatch(script, build[-1])))
+    for node in ast.walk(ast.parse(text)):
+        modules, names = [], []
+        if isinstance(node, ast.Import):
+            modules = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            modules, names = [node.module or "" if not node.level else ""], [a.name for a in node.names]
+        elif isinstance(node, ast.Name):
+            names = [node.id]
+        elif isinstance(node, ast.Attribute):
+            names = [node.attr]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and (node.value.startswith(("/", "~")) or "../" in node.value):
+            return False  # a path out of its own folder
+        for module in modules:
+            top, *rest = module.split(".")
+            if top not in DRAWS_WITH and not (top.isidentifier() and (folder / f"{top}.py").is_file()):
+                return False
+            names += rest
+        if any(n in REACHES or n.startswith("_") and n not in ("_", "__name__", "__file__", "__future__") and not isinstance(node, ast.Name) or n.startswith("__")
+               and n not in ("__name__", "__file__") for n in names):
+            return False
+    return True
+
+
+def after(tool, given, path):
+    """What the file will hold: an edit can complete what was harmless in pieces."""
+    if tool == "Write":
+        return given["content"]
+    text, old = path.read_text(encoding="utf8"), given["old_string"]
+    if not old or old not in text:
+        raise ValueError("nothing to change")
+    return text.replace(old, given["new_string"], -1 if given.get("replace_all") else 1)
 
 
 def designing(tool, given):
     """What "Let it design" covers: changing a part's own design, and PrintOS commands that stand alone. Everything else still asks."""
-    if tool in ("Edit", "Write"):
-        path, text = given.get("file_path"), given.get("new_string" if tool == "Edit" else "content")
-        if not isinstance(path, str) or not isinstance(text, str) or not os.path.isabs(path):
-            return False
-        where = inside(path)
-        own = len(where) == 2 and where[1] == "project.json" or len(where) > 2 and where[1] == "inputs"
-        return own and not any(w.startswith(".") for w in where) and not where[-1].endswith(".toml") and not REACHES.search(text)
-    if tool != "Bash" or not isinstance(given.get("command"), str):
+    try:
+        return own_file(tool, given) if tool in ("Edit", "Write") else own_command(given) if tool == "Bash" else False
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, SyntaxError, RecursionError):
+        return False
+
+
+def own_file(tool, given):
+    path = Path(given["file_path"])
+    where = inside(path) if path.is_absolute() else ()
+    if len(where) < 2 or any(w.startswith(".") for w in where):
+        return False
+    path = parts.PROJECTS.joinpath(*where)
+    if len(where) == 2:
+        return where[1] == "project.json" and tame(json.loads(after(tool, given, path))["build"])
+    if where[1] != "inputs" or path.suffix not in (".py", ".json", ".md", ".txt"):
+        return False
+    return path.suffix != ".py" or draws(after(tool, given, path), path.parent)
+
+
+def own_command(given):
+    if not set(given) <= {"command", "description", "timeout"}:
         return False
     found = COMMAND.fullmatch(given["command"].strip())
     if not found:
@@ -71,8 +120,14 @@ def designing(tool, given):
         rest = rest[1:]
     if command not in ON_A_PART or not rest or rest[0].startswith("-"):
         return False
-    project = parts.ROOT / rest[0]
-    return len(inside(project)) == 1 and not inside(project)[0].startswith(".") and (command not in BUILDS or tame(project))
+    where = inside(parts.ROOT / rest[0])
+    if len(where) != 1 or where[0].startswith("."):
+        return False
+    if command not in BUILDS:
+        return True
+    inputs, build = parts.PROJECTS / where[0] / "inputs", printos.load(parts.PROJECTS / where[0])["build"]
+    scripts = build[-1:] + (rest[1:2] if command == "motion" else [])
+    return tame(build) and all(SCRIPT.fullmatch(s) and (inputs / s).resolve().parent == inputs for s in scripts)
 
 
 def plainly(tool, given):
@@ -169,6 +224,8 @@ class Chat:
         except FileNotFoundError:
             return "Claude Code is not on this Mac, and this chat works through it. Install it from claude.com/code and sign in"
         process, last = self.process, []
+        if self.stopped:  # pressed before there was anything to stop
+            kill(process)
         reader = threading.Thread(target=lambda: last.extend(process.stderr.read()[-1500:].splitlines()), daemon=True)
         reader.start()
         self.tell(dict(type="user", message=dict(role="user", content=text)))
@@ -243,7 +300,8 @@ class Chat:
     def asked(self, number, request):
         if request.get("subtype") != "can_use_tool":
             return self.tell(dict(type="control_response", response=dict(subtype="error", request_id=number, error="not supported")))
-        tool, given = request["tool_name"], request.get("input") or {}
+        tool, given = request["tool_name"], request.get("input")
+        given = given if isinstance(given, dict) else {}
         warned = request.get("decision_reason_type") == "hook"  # the folder's own guard against downloads wants the owner
         if self.free and not warned and designing(tool, given):
             return self.reply(number, given, True)
@@ -279,10 +337,10 @@ class Chat:
         self.changed()
 
     def stop(self):
-        if self.process and self.busy:
-            self.stopped = True
-            self.doing = "Stopping"
-            process = self.process
+        if self.busy:
+            self.stopped, self.doing, process = True, "Stopping", self.process
+            if not process:
+                return
             self.tell(dict(type="control_request", request_id="stop", request=dict(subtype="interrupt")))
             timer = threading.Timer(4, kill, (process,))
             timer.daemon = True

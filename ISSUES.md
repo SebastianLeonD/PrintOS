@@ -1,6 +1,15 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — "Let it design" let scripts through that start programs
+- **Symptom:** `import subXprocess` with the X edited away, `getattr(os, 'sys'+'tem')`, full-width letters, a script named `-cx.py`: all passed without a question. Never used by anyone; found by a blind tester before the app was handed over.
+- **Root cause:** a list of forbidden words, held against the new text only.
+- **Fix:** the file as it will be is read by Python, and only imports for drawing pass. Forbid by listing what is allowed.
+
+## 2026-12-29 — App: a result or an opened file could belong to another version than the one on screen
+- **Root cause:** the server took the newest version by itself. Likewise quitting left a slice running, and Stop did nothing before Claude had started.
+- **Fix:** the page sends the version it shows. Every slice and chat is ended with the app. Found by Astra.
+
 ## 2026-12-29 — Pointed shapes were blocked, and steep walls passed at thin layers
 - **Symptom:** a flat star was "7 mm2 missing". A flare at 74 degrees passed at 0.08 mm layers. Half of a slim tip was never looked at.
 - **Root cause:** harmless tips were added up over the whole model; half a cell was let through on every layer, which at thin layers is most of the lean; and the skin was sampled in a pattern that depends on the order of a triangle's corners.

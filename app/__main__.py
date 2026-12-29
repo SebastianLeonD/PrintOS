@@ -53,12 +53,16 @@ class App:
                 self.chats[name] = Chat(name, self.changed)
             return self.chats[name]
 
+    def doing(self, name):
+        chat = self.chats.get(name)
+        return "asks" if chat and chat.waiting else "works" if chat and chat.busy else None
+
     def busy(self):
         return [name for name, c in self.chats.items() if c.busy] + [name for name, job in parts.jobs.items() if job["busy"]]
 
     def get(self, path, q):
         if path == "/api/parts":
-            return dict(parts=[parts.show(name) for name in parts.names()], gaps=parts.gaps())
+            return dict(parts=[parts.show(name) | dict(chat=self.doing(name)) for name in parts.names()], gaps=parts.gaps())
         if path == "/api/busy":
             return dict(busy=self.busy())
         if path == "/api/chat":  # answers at once if something changed since `seen`, or when it does
@@ -66,8 +70,7 @@ class App:
             with self.news:
                 while self.version == int(q.get("seen", 0)) and time.monotonic() < until:
                     self.news.wait(until - time.monotonic())
-                said = chat.look() | dict(seen=self.version, moved=getattr(chat, "moved", None), works=[n for n, c in self.chats.items() if c.busy],
-                                          asks=[n for n, c in self.chats.items() if c.waiting])
+                said = chat.look() | dict(seen=self.version, moved=getattr(chat, "moved", None))
                 return json.loads(json.dumps(said))
         raise LookupError
 
@@ -93,13 +96,15 @@ class App:
         elif path == "/api/result":
             if not text:
                 raise ValueError("Say how it came out")
-            parts.write(name, "result", text)
+            parts.write(name, "result", text, body.get("run"))
         elif path == "/api/away":
             parts.write(name, "away" if body.get("away") else "back", "Put away in the app" if body.get("away") else "Taken out again in the app")
         elif path == "/api/open":
             project = parts.folder_of(name)
             shown = parts.show(name)
             file = parts.handed(project, project / "runs" / shown["run"]) if shown.get("run") else None
+            if shown.get("run") != body.get("run"):
+                raise ValueError("There is a newer version by now. Look at it first, then open it")
             if shown["state"] not in ("ready", "printed") or not file:
                 raise ValueError("This version was not handed over for printing. Ask in the chat to make it ready")
             subprocess.run(["open", "-a", "BambuStudio", str(file)], check=True, capture_output=True, timeout=30)
@@ -190,9 +195,8 @@ def main():
     place.write_text(url)
 
     def leave(*_):
-        for chat in app.chats.values():
-            if chat.process:
-                kill(chat.process)
+        for process in [c.process for c in app.chats.values() if c.process] + list(parts.slicing.values()):
+            kill(process)
         place.unlink(missing_ok=True)
         os._exit(0)
     signal.signal(signal.SIGTERM, leave)

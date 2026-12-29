@@ -116,9 +116,9 @@ function side() {
   s.scrollTop = top;
 }
 function home(s) {
-  const here = parts.filter((p) => !p.away), gone = parts.filter((p) => p.away), needs = here.filter((p) => p.state !== 'printed');
+  const here = parts.filter((p) => !p.away), gone = parts.filter((p) => p.away), needs = here.filter((p) => p.state !== 'printed' || p.chat);
   s.append(el('h1', '', 'Your parts'), el('p', 'quiet', here.length ? 'At their real size, on a plate like yours. White is printed, see-through is not yet.' : 'Nothing here yet. Describe below what you want to make.'));
-  if (needs.length) { s.append(el('h2', '', 'Needs you')); for (const p of needs) s.append(row(p.title, p.job?.busy ? 'Being sliced now.' : NEXT[p.state], () => go(p.name))); }
+  if (needs.length) { s.append(el('h2', '', 'Needs you')); for (const p of needs) s.append(row(p.title, p.chat === 'asks' ? 'Claude has a question for you.' : p.chat ? 'Claude is working on it.' : p.job?.busy ? 'Being sliced now.' : NEXT[p.state], () => go(p.name))); }
   const f = el('div'); f.id = 'facts'; s.append(f);
   f.append(fold('All parts', here.length, ...here.map((p) => row(p.title, WORD[p.state], () => go(p.name)))));
   if (gone.length) f.append(fold('Put away', gone.length, ...gone.map((p) => row(p.title, WORD[p.state], () => go(p.name)))));
@@ -128,7 +128,7 @@ function about(s, p) {
   const busy = p.job?.busy;
   s.append(el('h1', '', p.title), el('p', 'quiet', p.ask), el('p', `state ${busy ? 'ready' : p.state}`, busy ? 'Slicing now. This can take minutes' : WORD[p.state]));
   if (!busy) {
-    if (p.job?.text) s.append(el('p', 'why', p.job.text)); else for (const w of p.why) s.append(el('p', 'why', w));
+    if (p.job?.text && !p.why.length) s.append(el('p', 'why', p.job.text)); for (const w of p.why) s.append(el('p', 'why', w));
     if (p.result) s.append(el('p', 'said', p.result.text)); else if (p.older) s.append(el('p', 'quiet said', `An earlier version, ${date(p.older.date)}: ${p.older.text}`));
     if (p.state === 'empty' && p.log[0]) s.append(el('p', 'said', p.log[0].text));
     if (p.run && p.shape && p.shape !== p.run) s.append(el('p', 'quiet', `The picture is still ${p.shape.replace('run-', 'version ')}: ${p.run.replace('run-', '')} stopped before it had a shape.`));
@@ -136,12 +136,12 @@ function about(s, p) {
     if (['ready', 'checked'].includes(p.state) && missing.length) s.append(el('p', 'quiet', `Never tested on this version: ${missing.join(' and ')}. Fine if nothing carries weight or moves.`));
   }
   const a = el('div', 'acts'); s.append(a);
-  if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name })));
+  if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
   if (p.state === 'checked' && !busy) a.append(button('main', 'Get it ready to print', () => send('Get this ready to print: hand it over to the folder I print from, numbered after what is there.')));
   if (['blocked', 'checked'].includes(p.state)) { const b = button(p.state === 'blocked' ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
   if (p.state === 'ready' && !busy) {
     s.append(el('h2', '', 'Did you print it?'));
-    const say = (text) => { const box = el('textarea'); box.value = text; box.setAttribute('aria-label', 'How it came out'); const keep = button('main', 'Keep this', () => { const text = box.value; box.value = ''; ask('/api/result', { name: p.name, text }).then(load).catch((e) => { box.value = text; oops(e); }); }); q.replaceWith(box, el('div', 'acts', null, keep, button('other', 'Cancel', () => { box.value = ''; side(); }))); box.focus(); };
+    const say = (text) => { const box = el('textarea'); box.value = text; box.setAttribute('aria-label', 'How it came out'); const keep = button('main', 'Keep this', () => { const text = box.value; box.value = ''; ask('/api/result', { name: p.name, run: p.run, text }).then(load).catch((e) => { box.value = text; oops(e); }); }); q.replaceWith(box, el('div', 'acts', null, keep, button('other', 'Cancel', () => { box.value = ''; side(); }))); box.focus(); };
     const q = el('div', 'acts', null, button('other', 'It works', () => say('Printed, and it works. ')), button('other', 'Something is wrong', () => { const t = $('#say textarea'); t.value = 'I printed it, but '; t.focus(); }));
     s.append(q);
   }
@@ -202,7 +202,7 @@ function paper() {
   paper.last = all.length;
 }
 const length2 = (s) => s < 60 ? `${Math.max(0, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-setInterval(() => { if (chat?.busy) paper(); if (parts.some((p) => p.job?.busy)) load(); }, 2000);
+setInterval(() => { if (chat?.busy) paper(); if (parts.some((p) => p.job?.busy || p.chat)) load(); }, 2000);
 
 async function listen() { // one question to the server stays open until there is news
   talk?.abort(); const mine = talk = new AbortController(), name = open; let at = 0, busy = false;
@@ -242,10 +242,10 @@ function go(name, back) {
   drafts[open] = typing.value; open = name; typing.value = drafts[open] || ''; grow(); hidden = false;
   typing.placeholder = name ? 'Ask, or say what to change' : 'Describe something to make';
   if (!back) history.pushState({ name }, '');
-  $('#all').hidden = !name; side(); stage(); listen();
+  $('#all').hidden = !name; side(); load(); listen();
 }
 onpopstate = (e) => go(e.state?.name || '', true);
 $('#home').onclick = $('#all').onclick = () => go('');
 onfocus = () => load();
 $('#wait').textContent = 'Reading your parts';
-await load(); go('', true);
+go('', true);

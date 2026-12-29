@@ -37,7 +37,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **The app adds no truth of its own.** States, sizes and tests come from the same records as `PROJECT.md`. Its own data is in `~/.printos/app`: chats, and the answers of `check`, kept by the file's contents because a check takes seconds.
 - **A result counts for another version only if the models, settings and profile are the same.**
 - **The chat is the owner's own `claude`** in the private folder, in its manual mode, so its rules, sign-in and hooks hold. API keys are taken out of its environment. Work in the background is off: a slice would outlive its answer.
-- **"Let it design"** (`designing` in `chat.py`) lists what is allowed; everything else asks. It is a guard against accidents: a design script is code and can do what the owner can. The CAD tool runs in a server of its own, so a sandbox around the script would not hold it.
+- **"Let it design"** (`designing` in `chat.py`) lists what is allowed; everything else asks. Python itself reads the script as it would be after the edit, and only modules for drawing pass: a list of forbidden words let 30 tricks through. It is a guard against accidents: a design script is code and can do what the owner can. The CAD tool runs in a server of its own, so a sandbox around the script would not hold it.
 - **One app for one computer** (a lock): two would write over each other's chats. A second start opens the first.
 - **The window owns the server.** It ends when its input closes, so also after a crash. No login item.
 - **The page has no library:** one scene, flat shading and picking by box is all it needs.
