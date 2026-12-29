@@ -119,7 +119,8 @@ def told(project):
         minutes=facts.get("minutes"), grams=facts.get("grams"), support=facts.get("support_grams"), warnings=facts.get("warnings", []),
         settings=choices["settings"], models=chosen(project, shaped)["models"] if shaped else [], shape=shaped.name if shaped else None,
         log=[dict(date=e["date"], kind=e["kind"], text=e["text"], run=e.get("run")) for e in reversed(events)],
-        versions=[dict(run=f.name, date=r["date"], state=r["state"], why=r["why"], problems=len(r.get("problems") or []))
+        versions=[dict(run=f.name, date=r["date"], state=r["state"], why=r["why"], problems=len(r.get("problems") or []),
+                       models=chosen(project, f)["models"] if drawn(project, f) else [], lines=(f / "slice.3mf").is_file())
                   for f in reversed(printos.runs(project)) for r in [printos.record(f)]])
 
 

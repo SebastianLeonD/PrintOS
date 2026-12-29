@@ -51,6 +51,10 @@ class Opened(test_app.Served):
         self.assertIn("2 parts need you", page)
         self.assertNotIn('role="alert"', page)
 
+    def test_an_app_from_before_the_printed_lines_still_shows_the_page(self):
+        with mock.patch.object(server, "FILES", {k: v for k, v in server.FILES.items() if k != "/print.js"}):
+            self.assertIn("1 part needs you", self.dom(self.app.key))
+
     def test_without_the_key_it_shows_nothing(self):
         page = self.dom("x" * 43)
         self.assertIn("Open PrintOS again", page)
