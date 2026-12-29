@@ -6,7 +6,7 @@ Run commands here with Python 3.11 or newer: `python3 -m core --help`. Projects 
 |---|---|
 | Making or changing an object | [design](skills/design/SKILL.md) |
 | Writing or viewing CAD with the `cad` command | [cad](skills/cad/SKILL.md) |
-| Parts touch, move, clip, screw or fit something real | also [fit](skills/fit/SKILL.md) |
+| Parts touch, move, clip, screw or fit something real | also [fit](skills/fit/SKILL.md), which has `clip` for snap hooks |
 | Anything will be printed, or a print failed | [print](skills/print/SKILL.md) |
 | It must carry weight or force | [strength](skills/strength/SKILL.md) |
 | Parts turn or slide | also [motion](skills/motion/SKILL.md) |

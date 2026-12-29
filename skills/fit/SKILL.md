@@ -6,3 +6,5 @@ description: Get parts to fit. Use for joints, holes, screws, hinges, clips, lid
 2. Measurements read from a photo are guesses. Ask for a caliper reading of the ones that decide the fit.
 3. If a wrong fit would waste a long print, make a fit test first: only the joint, same pose, walls and material, in three to five gaps, each marked with its number. Give it its own project and put it first in the print order.
 4. When the owner says which one fits, record it with `note --result`, use that gap in the real part and slice again.
+5. A hook that bends to snap in: before printing, run `python3 -m core clip PLA --beam 12,1.2,5 --fillet 0.6 --overlap 0.8 --play 0.15 --lead 30 --catch 45 --arms 2 --layers along`. Beam is length from root to catch, thickness, width; angles are from the push direction; `across` means the beam is printed standing up. Take the sizes from the latest model.
+6. Tell the owner whether it survives, the push and pull range, and the guess that matters most. "Cannot tell" means change it as the command says, or print one clip first. Opening it often, or leaving it bent, is not covered.

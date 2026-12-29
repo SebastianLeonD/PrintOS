@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — A download happened although downloads were off
+- **Symptom:** `cad run --with meshio` fetched a package and built a 681 MB environment with `UV_OFFLINE=1` set.
+- **Root cause:** `cad run` does not pass that setting on.
+- **Fix:** none in our hands. Never use `cad run --with` unless the owner said yes to a download.
+
 ## 2026-12-29 — The size check could pass a hole that was solid plastic
 - **Symptom:** "hole, 8 mm" passed inside a solid 8 mm block. A bar made of two touching bodies measured as one of them. Sizes written before the models blocked every command.
 - **Root cause:** only the number was compared, the nearest surface was taken as the end, and `load` wanted the model to exist already.
