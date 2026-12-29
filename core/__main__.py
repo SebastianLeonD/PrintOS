@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from core import slicer, stl, strength
+from core import heat, slicer, stl, strength
 from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -513,6 +513,15 @@ def arguments(argv):
     sub = add("note", "record a decision, or with --result how a print came out")
     sub.add_argument("text")
     sub.add_argument("--result", action="store_true")
+    sub = add("heat", "estimate whether a part gets hot enough to soften", project=False)
+    sub.add_argument("material", help="PLA, PETG, or the softening temperature in C from the filament's data sheet")
+    sub.add_argument("--watts", required=True, metavar="LOW,HIGH", help="heat given off inside the box or into the spot")
+    sub.add_argument("--room", required=True, metavar="LOW,HIGH", help="air temperature around the part in C. Below zero as --room=-5,10")
+    sub.add_argument("--wall", required=True, metavar="MM", help="wall thickness")
+    where = sub.add_mutually_exclusive_group(required=True)
+    where.add_argument("--box", metavar="X,Y,Z", help="closed box, outside size in mm, with the heat loose inside")
+    where.add_argument("--plate", metavar="X,Y", help="wall in mm that something hot touches in the middle")
+    sub.add_argument("--touch", metavar="MM", help="with --plate: how wide the hot spot is")
     add("search", "answer a question from the notes, skills and past projects", project=False).add_argument("words", nargs="+")
     return parser.parse_args(argv)
 
@@ -521,6 +530,8 @@ def main(argv=None):
     args = arguments(argv)
     if args.command == "search":
         return search(args.words)
+    if args.command == "heat":
+        return heat.answer(args)
     project = args.project.resolve()
     if project.is_relative_to(ROOT):
         raise ValueError("Keep projects outside the PrintOS folder, which is public")

@@ -9,6 +9,7 @@ Run commands here with Python 3.11 or newer: `python3 -m core --help`. Projects 
 | Parts touch, move, clip, screw or fit something real | also [fit](skills/fit/SKILL.md) |
 | Anything will be printed, or a print failed | [print](skills/print/SKILL.md) |
 | It must carry weight or force | [strength](skills/strength/SKILL.md) |
+| It holds electronics or a lamp, or gets warm | [heat](skills/heat/SKILL.md) |
 | Asked for a review or a second opinion | [review](skills/review/SKILL.md), and change nothing |
 
 1. Continue a project by reading its PROJECT.md. Start one with `new`.
