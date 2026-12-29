@@ -26,6 +26,13 @@ export function side(p, seed) {
   return all;
 }
 
+// Chosen triangles, laid a hair over the part. Below zero is striped.
+export function laid(src, list, near) {
+  const { normal } = mapped(src), out = new Float32Array(list.length * 9);
+  list.forEach((t, i) => { for (let k = 0; k < 9; k++) out[i * 9 + k] = src[t * 9 + k] + normal[t * 3 + k % 3] * .06; });
+  return { points: out, near: new Float32Array(list.length * 3).fill(near) };
+}
+
 export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave }) {
   const row = (...x) => el('div', 'row', null, ...x);
   return function start(p, kind) {
@@ -33,11 +40,7 @@ export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave })
     let stage = null, overlay = null, data = null, shown = null, slider = null, over = false;
     const next = (step) => { me.step = step; me.turns++; return redraw(); };
     const held = () => [...new Set(me.sides.flatMap((s) => [...s]))];
-    function cover() { // the chosen sides, laid a hair over the part
-      const src = stage.bodies[me.n].points, { normal } = mapped(src), list = held(), out = new Float32Array(list.length * 9);
-      list.forEach((t, i) => { for (let k = 0; k < 9; k++) out[i * 9 + k] = src[t * 9 + k] + normal[t * 3 + k % 3] * .06; });
-      overlay = list.length ? { points: out, near: new Float32Array(list.length * 3).fill(push ? -1 : .6) } : null;
-    }
+    const cover = () => { const list = held(); overlay = list.length ? laid(stage.bodies[me.n].points, list, push ? -1 : .6) : null; };
     me.scene = (one) => { stage = one; const place = (b) => [b.at[0] + one.mid[0], b.at[1] + one.mid[1], b.at[2]];
       if (me.step === 'result') return [{ id: `try ${data.id} ${me.way}`, points: shown.points, near: shown.near, bends: shown.bends, bend: me.bend, load: me.load, at: place(one.bodies[me.n]), picks: true }];
       return [...one.bodies.map((b, i) => ({ id: `try part ${i}`, points: b.points, at: place(b), picks: true })), ...(overlay ? [{ id: `try side ${me.turns}`, ...overlay, at: place(one.bodies[me.n]) }] : [])]; };
@@ -45,8 +48,7 @@ export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave })
       return { mid: [0, 1, 2].map((i) => (b.lo[i] + b.hi[i]) / 2 + a[i] + (i < 2 ? one.mid[i] : 0)), radius: Math.max(14, Math.hypot(...b.hi.map((v, i) => v - b.lo[i])) / 2 * 1.25) }; };
     me.tap = (x, y) => {
       if (me.step !== 'held' && me.step !== 'spot') return;
-      let hit = null; for (const [i, j] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7], [14, 0], [-14, 0], [0, 14], [0, -14]]) if ((hit = view.pick(x + i, y + j))) break; // a finger is wider than a thin edge
-      if (!hit) return; const n = +hit.body.id.split(' ').pop();
+      const hit = view.near(x, y); if (!hit) return; const n = +hit.body.id.split(' ').pop();
       if (me.step === 'spot') { if (n !== me.n) return oops(Error('That is another piece. Push on the piece that is held.')); me.spot3 = hit.point; return solve([hit.n, hit.point]); }
       if (n !== me.n) { me.n = n; me.sides = []; }
       const old = me.sides.findIndex((s) => s.has(hit.n)); if (old >= 0) me.sides.splice(old, 1); else me.sides.push(side(stage.bodies[n].points, hit.n));

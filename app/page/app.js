@@ -4,7 +4,8 @@ import * as byHand from '/sizes.js';
 import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
 export { $, ask, button, el, oops };
 const { Print } = await import('/print.js').catch(() => ({})); // an app that was started before this file existed does not serve it
-const { Tries } = await import('/try.js').catch(() => ({}));
+const { Tries, side: sideOf, laid } = await import('/try.js').catch(() => ({}));
+const { Look } = await import('/look.js').catch(() => ({}));
 const { Add } = await import('/add.js').catch(() => ({}));
 
 const $ = (s) => document.querySelector(s);
@@ -106,7 +107,7 @@ function measure(o) { // how wide and deep it really is, drawn beside it as on a
   return out;
 }
 
-const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, Tries, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
+const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, Tries, Look, laid, side: sideOf, tell: (text, picture) => { put(open, text, []); if (can() && picture) tray.add([new File([picture], 'place.png', { type: 'image/png' })]); if (phone.matches && !level) { level = 1; room(); } typing.focus(); }, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
 async function stage() {
   const turn = ++drawing, tags = $('#tags');
   if (!view) { $('#wait').textContent = 'This browser can\'t show 3D.'; return; }

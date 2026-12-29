@@ -24,7 +24,7 @@ void main(){vec3 q=(pose*vec4(p+d*bend,1.)).xyz+at,n=mat3(pose)*n0;vt=t;vu=u<0.?
   gl_Position=vec4(X*cam.z/cam.w+look.y*w,up*cam.z+look.z*w,1.1429*w-.857,w);}`;
 const FRAGMENT = `#version 300 es
 precision highp float;precision highp int;
-in vec3 vn,vp;in vec2 vt;in float vu;uniform vec3 tint;uniform int kind;uniform float alpha,cut;uniform sampler2D ink;out vec4 o;
+in vec3 vn,vp;in vec2 vt;in float vu;uniform vec3 tint;uniform int kind;uniform float alpha,cut;uniform vec4 knife;uniform sampler2D ink;out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float block(vec2 p,vec2 a,vec2 b,float r){vec2 c=(a+b)*.5,s=(b-a)*.5-r,d=abs(p-c)-s;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
 float sheet(vec2 p){return min(block(p,vec2(0.),vec2(256.),7.),min(block(p,vec2(34.,-13.),vec2(84.,20.),6.),block(p,vec2(172.,-13.),vec2(222.,20.),6.)));} // with the two grips in front
@@ -38,7 +38,7 @@ void main(){
     vec3 c=mix(vec3(.82,.71,.47),vec3(.60,.49,.27),s*.34);c+=.05*(vp.y/256.-.5);if(d>-1.4)c*=.80;o=vec4(c,1.);return;}
   if(kind==3){if(vp.z>cut+99.)discard;o=vec4(.05,.12,.08,.34*alpha);return;}
   if(kind==4){o=texture(ink,vt)*alpha;return;}
-  if(vp.z>cut)discard;
+  if(vp.z>cut||dot(knife.xyz,vp)>knife.w)discard;
   if(kind==7){float a=.90+.10*max(0.,dot(normalize(vn),normalize(vec3(-.45,.75,.55)))); // flat colours, so they match the key
     vec3 c=vu<0.?vec3(.66)-.10*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)/9.)):vu<.1?SAFE[0]:vu<.2?SAFE[1]:vu<1./3.?SAFE[2]:vu<.5?SAFE[3]:vu<1.?SAFE[4]:SAFE[5];o=vec4(c*a,alpha);return;}
   if(!gl_FrontFacing){o=vec4(.86,.63,.36,alpha);return;} // where it is cut open you look at the inside, as at a half finished print
@@ -56,7 +56,7 @@ export function View(canvas) {
     gl.attachShader(program, s);
   }
   gl.linkProgram(program); gl.useProgram(program);
-  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut', 'pose', 'bend', 'load', 'tint'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut', 'pose', 'bend', 'load', 'tint', 'knife'].map((n) => [n, gl.getUniformLocation(program, n)]));
   const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
   const buffer = (a) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; };
   const flat = (x0, y0, x1, y1, z) => buffer(new Float32Array([x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z]));
@@ -103,6 +103,7 @@ export function View(canvas) {
     }
     return best;
   }
+  function near(x, y) { for (const [i, j] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7], [14, 0], [-14, 0], [0, 14], [0, -14]]) { const hit = pick(x + i, y + j); if (hit) return hit; } return null; } // a finger is wider than a thin edge
   const draw = () => { asked ||= requestAnimationFrame(paint); };
   function paint(now) {
     asked = 0;
@@ -128,7 +129,7 @@ export function View(canvas) {
       if (m.n) { gl.bindBuffer(gl.ARRAY_BUFFER, m.n); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(1);
       if (m.t) { gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(2);
       for (const [i, a, n] of [[3, m.u, 1], [4, m.d, 3]]) if (a) { gl.bindBuffer(gl.ARRAY_BUFFER, a); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(i);
-      gl.uniformMatrix4fv(at.pose, false, b.pose?.() ?? STILL); gl.uniform1f(at.bend, b.bend?.() ?? 0); gl.uniform2f(at.load, ...(b.load?.() ?? [1, 0])); gl.uniform3f(at.tint, ...(b.tint ?? [1, 1, 1]));
+      gl.uniformMatrix4fv(at.pose, false, b.pose?.() ?? STILL); gl.uniform1f(at.bend, b.bend?.() ?? 0); gl.uniform2f(at.load, ...(b.load?.() ?? [1, 0])); gl.uniform3f(at.tint, ...(b.tint ?? [1, 1, 1])); gl.uniform4f(at.knife, ...(b.knife?.() ?? [0, 0, 0, 1]));
       gl.uniform3f(at.at, ...where); gl.uniform1i(at.kind, kind); gl.uniform1f(at.alpha, alpha); gl.uniform1f(at.cut, cut); gl.drawArrays(gl.TRIANGLES, 0, m.count);
     };
     gl.disable(gl.DEPTH_TEST); go(mat, [0, 0, 0], 1); go(sheet, [0, 0, 0], 2);
@@ -149,7 +150,7 @@ export function View(canvas) {
     }
     scene.onframe?.(project);
   }
-  // bodies: [{id, points, at, ghost, cuts}], and if wanted pose() a matrix, tint, near and bends for each corner, bend() how much of it is shown, load() a factor and a start for near, picks where it can be tapped; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
+  // bodies: [{id, points, at, ghost, cuts}], and if wanted pose() a matrix, tint, near and bends for each corner, bend() how much of it is shown, load() a factor and a start for near, knife() a plane that cuts off what lies beyond it, picks where it can be tapped; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
   function set(next) {
     const old = new Map([...scene.bodies, ...scene.decals].map((b) => [b.id, b])), fade = [];
     const keep = (b) => { const was = old.get(b.id); old.delete(b.id); const it = { ...b, was: was ? see(was) : 0, seen: was ? see(was) : 0, show: 1 }; fade.push(it); return it; };
@@ -191,5 +192,5 @@ export function View(canvas) {
   };
   new ResizeObserver(draw).observe(canvas);
   canvas.addEventListener('webglcontextlost', () => location.reload());
-  return Object.assign(out, { gl, set, project, pick, draw });
+  return Object.assign(out, { gl, set, project, near, draw });
 }

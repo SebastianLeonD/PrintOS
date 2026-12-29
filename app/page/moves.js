@@ -30,20 +30,20 @@ export function strength({ holds, where }) {
   return holds < 1 ? `Breaks: it holds only ${down(holds)} times this load. It ${first}` : `Holds ${holds >= 99 ? 'over 99' : down(holds)} times this load${holds < 3 ? ', aim for 3' : ''}. It ${first}`;
 }
 
-export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tries }) {
+export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tries, Look, side, laid, tell }) {
   const panel = document.querySelector('#shows'), mark = document.querySelector('#mark'), calm = matchMedia('(prefers-reduced-motion:reduce)');
   let mode = null, playing = 0, shown = '';
   const stop = () => { cancelAnimationFrame(playing); playing = 0; const b = panel.querySelector('.play'); if (b) b.textContent = 'Play'; };
   const leave = () => { const was = mode?.kind; stop(); mode?.over?.(); mode = null; clear(false); stage().then(() => panel.querySelector(`[data-kind=${was}]`)?.focus()); };
 
-  const start = Tries?.({ view, box, el, button, ask, oops, SAFE, leave, redraw: () => stage() });
+  const looking = Look?.({ view, box, el, button, side, laid, tell, leave, redraw: () => stage() }), start = Tries?.({ view, box, el, button, ask, oops, SAFE, leave, redraw: () => stage() });
   // Without a mouse: Shift and the arrow keys move the ring, Enter taps there.
   let aim = null; const canvas = view.gl.canvas;
   canvas.addEventListener('keydown', (e) => { if (!mode?.aims?.()) return; const go = e.shiftKey && { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!go && e.key !== 'Enter') return;
     e.preventDefault(); e.stopImmediatePropagation(); if (!aim) { aim = view.project(view.cam.mid).slice(0, 2); view.draw(); return; }
     if (go) aim = aim.map((v, i) => Math.min(Math.max(v + go[i] * 10, 0), i ? canvas.clientHeight : canvas.clientWidth)); else mode.tap(...aim); view.draw(); }, true);
   canvas.addEventListener('blur', () => { aim = null; view.draw(); });
-  const attempt = (p, kind) => { stop(); mode = start(p, kind); clear(true); stage(); };
+  const attempt = (p, kind) => { stop(); mode = (kind === 'point' || kind === 'inside' ? looking : start)(p, kind); clear(true); stage(); };
 
   async function enter(p, kind, study) {
     try {
@@ -80,11 +80,11 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tr
   }
 
   function controls(p) { // built once for each way of looking, so that a finger on the slider is never let go
-    const now = JSON.stringify([p.name, p.run, mode && [mode.kind, mode.n, mode.study, mode.turns], !mode && [p.shows, p.tries]]);
+    const now = JSON.stringify([p.name, p.run, mode && [mode.kind, mode.n, mode.study, mode.turns], !mode && [p.shows, p.tries, !!looking]]);
     if (now === shown) return;
     shown = now; stop(); panel.dataset.name = p.name; panel.className = mode ? 'on' : ''; mark.className = mode?.kind ?? '';
-    if (!mode) { panel.replaceChildren(...[[p.shows?.moving, 'See it move', 'move'], [p.shows?.strain.length, 'See its weak spots', 'strain'], [p.tries, 'Push on it', 'push'], [p.tries, 'Heat it', 'heat']].filter(([has]) => has).map(([, text, kind]) => {
-      const b = button('', text, () => (kind === 'push' || kind === 'heat' ? attempt(p, kind) : enter(p, kind, kind === 'strain' ? p.shows.strain[0] : undefined))); b.dataset.kind = kind; return b; })); return; }
+    if (!mode) { panel.replaceChildren(...[[looking, 'Point at it', 'point'], [looking, 'Look inside', 'inside'], [p.shows?.moving, 'See it move', 'move'], [p.shows?.strain.length, 'See its weak spots', 'strain'], [p.tries, 'Push on it', 'push'], [p.tries, 'Heat it', 'heat']].filter(([has]) => has).map(([, text, kind]) => {
+      const b = button('', text, () => (kind === 'move' || kind === 'strain' ? enter(p, kind, kind === 'strain' ? p.shows.strain[0] : undefined) : attempt(p, kind))); b.dataset.kind = kind; return b; })); return; }
     if (mode.build) { const was = panel.contains(document.activeElement) && document.activeElement.textContent; aim = null; panel.replaceChildren(...mode.build());
       if (was !== false) ([...panel.querySelectorAll('button:not(:disabled)')].find((b) => was && b.textContent === was) || panel.querySelector('input,.main:not(:disabled),.acts button:not(:disabled),button'))?.focus(); return; }
     const me = mode, move = me.kind === 'move', plain = (t) => { const s = t.replace(/[-_]+/g, ' '); return s[0].toUpperCase() + s.slice(1); };
@@ -116,7 +116,7 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tr
     // The scene of one part goes through here. Without anything to show it comes back as it was.
     dress(p, one, scene) {
       if (mode && (!one || mode.name !== p.name || mode.run !== p.run || p.job?.busy)) { stop(); mode.over?.(); mode = null; }
-      const has = one && p.shape === p.run && !p.job?.busy && (p.shows?.moving || p.shows?.strain?.length || p.tries);
+      const has = one?.bodies.length && p.shape === p.run && !p.job?.busy && (p.shows?.moving || p.shows?.strain?.length || p.tries || looking);
       panel.hidden = !has; mark.hidden = !mode;
       if (!has) { stop(); mode = null; shown = ''; delete panel.dataset.name; view.inset.more = 0; return scene; }
       controls(p);
@@ -124,7 +124,7 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tr
       view.inset.more = me ? panel.offsetHeight + 14 : 0; sit();
       if (!me) return { ...scene, onframe: (at) => { before?.(at); sit(); } };
       if (me.scene) return { ...scene, ...me.close?.(one), bodies: me.scene(one), decals: scene.decals.filter((d) => d.id.startsWith('cm')),
-        onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(), here = s ? to(s) : aim; mark.hidden = !here; if (here) { const [x, y] = here; mark.style.transform = `translate(${x}px,${y}px)`; } } };
+        onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(), here = s ? to(s) : aim; mark.hidden = !here; if (here) { const [x, y] = here; mark.style.transform = `translate(${x}px,${y}px)`; me.framed?.(canvas, here); } } };
       const { lo, hi } = me.around, size = hi.map((v, i) => v - lo[i]), at = [one.mid[0] - (lo[0] + hi[0]) / 2, one.mid[1] - (lo[1] + hi[1]) / 2, -lo[2]];
       return { ...scene, high: size[2], mid: [one.mid[0], one.mid[1], size[2] * .45], radius: Math.max(14, Math.hypot(...size) / 2 * 1.2), bodies: me.bodies.map((b) => ({ ...b, at })), decals: scene.decals.filter((d) => d.id.startsWith('cm')),
         onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(); mark.hidden = !s; if (s) { const [x, y] = to(s.map((v, i) => v + at[i])); mark.style.transform = `translate(${x}px,${y}px)`; } } };

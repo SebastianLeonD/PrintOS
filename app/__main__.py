@@ -28,7 +28,7 @@ from core import push
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/add.js": ("add.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/add.js": ("add.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/look.js": ("look.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
          "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 

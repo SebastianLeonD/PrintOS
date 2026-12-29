@@ -32,6 +32,7 @@ main{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 400px}
 #height input::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:34px;border-radius:3px;background:#fff;border:2px solid var(--mat)}
 #shows{position:absolute;left:0;right:0;bottom:14px;margin:auto;width:max-content;max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 #shows>button{min-height:44px;border-radius:8px;padding:0 16px;font-weight:600;background:var(--sheet)}
+@media(max-width:820px){#shows:not(.on){flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}#shows>button{flex:none}}
 #shows>button:hover{background:#fff}
 #shows.on{display:block;width:min(520px,calc(100% - 24px));background:var(--sheet);border-radius:12px;padding:4px 16px 10px}
 #shows :focus-visible{outline-color:var(--tape)}
