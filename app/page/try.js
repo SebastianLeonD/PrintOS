@@ -45,7 +45,8 @@ export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave })
       return { mid: [0, 1, 2].map((i) => (b.lo[i] + b.hi[i]) / 2 + a[i] + (i < 2 ? one.mid[i] : 0)), radius: Math.max(14, Math.hypot(...b.hi.map((v, i) => v - b.lo[i])) / 2 * 1.25) }; };
     me.tap = (x, y) => {
       if (me.step !== 'held' && me.step !== 'spot') return;
-      const hit = view.pick(x, y); if (!hit) return; const n = +hit.body.id.split(' ').pop();
+      let hit = null; for (const [i, j] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7], [14, 0], [-14, 0], [0, 14], [0, -14]]) if ((hit = view.pick(x + i, y + j))) break; // a finger is wider than a thin edge
+      if (!hit) return; const n = +hit.body.id.split(' ').pop();
       if (me.step === 'spot') { if (n !== me.n) return oops(Error('That is another piece. Push on the piece that is held.')); me.spot3 = hit.point; return solve([hit.n, hit.point]); }
       if (n !== me.n) { me.n = n; me.sides = []; }
       const old = me.sides.findIndex((s) => s.has(hit.n)); if (old >= 0) me.sides.splice(old, 1); else me.sides.push(side(stage.bodies[n].points, hit.n));
@@ -92,11 +93,11 @@ export function Tries({ view, box, el, button, ask, oops, SAFE, redraw, leave })
       const key = el('div', 'key', null, ...(push ? NEAR : WARM).map((t, i) => { const c = el('span', '', t); c.style.borderColor = SAFE[i]; return c; }));
       if (push) key.replaceChildren(...[...key.children].reverse());
       set(me.value);
-      const parts = [head(push ? `Gives way between ${lb(b)} and ${lb(answer().most)} lb` : 'How far the heat gets'), text, row(el('div', 'track', null, slide), out), key];
-      if (push) { const keep = button('other', 'Write it down', () => { keep.disabled = true; ask('/api/keep', { name: p.name, id: data.id, way: me.way }).then(() => { keep.textContent = 'Written with the part'; }).catch((e) => { keep.disabled = false; oops(e); }); });
-        parts.push(el('div', 'acts', null, pick('Push', me.way === 'push', () => turn('push')), pick('Pull', me.way === 'pull', () => turn('pull')), again('Push elsewhere', 'spot'), keep),
-          el('p', 'quiet', `Colours: how many times stronger than needed. An estimate for PLA, ${Math.round(data.full * 100)}% full, one steady push, held only where you marked it. Drawn ${larger() < 1.5 ? 'as it bends' : `${Math.round(larger())} times larger`}. Never trust it where someone could get hurt.`)); }
-      else parts.push(el('div', 'acts', null, pick('In a room', me.room === 22, () => { me.room = 22; next('result'); }), pick('In a hot car', me.room === 47, () => { me.room = 47; next('result'); }), again('Heat elsewhere', 'held')),
+      const parts = [head(push ? `Breaks at ${lb(b)} to ${lb(answer().most)} lb` : 'How far the heat gets'), text, row(el('div', 'track', null, slide), out), key];
+      if (push) { const keep = button('other', 'Note it', () => { keep.disabled = true; ask('/api/keep', { name: p.name, id: data.id, way: me.way }).then(() => { keep.textContent = 'Noted'; }).catch((e) => { keep.disabled = false; oops(e); }); });
+        parts.push(el('div', 'acts', null, pick('Push', me.way === 'push', () => turn('push')), pick('Pull', me.way === 'pull', () => turn('pull')), again('Elsewhere', 'spot'), keep),
+          el('p', 'quiet', `Colours: times stronger than needed. An estimate for PLA, ${Math.round(data.full * 100)}% full, one steady push. ${larger() < 1.5 ? '' : `The bend is drawn ${Math.round(larger())} times larger. `}Never trust it where someone could get hurt.`)); }
+      else parts.push(el('div', 'acts', null, pick('In a room', me.room === 22, () => { me.room = 22; next('result'); }), pick('In a hot car', me.room === 47, () => { me.room = 47; next('result'); }), again('Elsewhere', 'held')),
         el('p', 'quiet', 'An estimate for PLA in still air, once it has been hot for a long time. Under weight it sags sooner.'));
       return parts;
     };
