@@ -19,8 +19,20 @@ def ask(n, tool, given, **more):
 
 
 session = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else "s1"
-text = json.loads(sys.stdin.readline())["message"]["content"]
+text, shown = json.loads(sys.stdin.readline())["message"]["content"], []
+if isinstance(text, list):  # with pictures: tell what came
+    shown = [[b["type"], b.get("source", {}).get("media_type"), len(b.get("source", {}).get("data", "")), b.get("text")] for b in text]
+    text = next((b["text"].split("\n\n(Kept")[0] for b in text if b["type"] == "text"), "")
 say(type="system", subtype="init", session_id=session)
+if text == "steps":
+    for tool, given in (("Read", dict(file_path="/x/PROJECT.md")), ("Glob", dict(pattern="*.py")), ("Read", dict(file_path="/x/make.py"))):
+        say(type="assistant", message=dict(content=[dict(type="tool_use", name=tool, input=given)]))
+    say(type="assistant", message=dict(content=[dict(type="text", text="The wall is **1.2 mm** thick.")]))
+    for tool, given in (("Read", dict(file_path="/x/make.py")), ("Edit", dict(file_path="/x/make.py", old_string="1.2", new_string="2.4"))):
+        say(type="assistant", message=dict(content=[dict(type="tool_use", name=tool, input=given)]))
+    say(type="assistant", message=dict(content=[dict(type="text", text="It is 2.4 mm now. Should the hole move too?")]))
+    say(type="result", is_error=False, session_id=session)
+    sys.exit()
 if text == "die":
     sys.exit("no sign-in")
 if text == "limit":
@@ -49,5 +61,5 @@ if text.startswith("make "):
 say(type="assistant", message=dict(content=[dict(type="text", text=json.dumps(dict(
     answers=answers, session=session, resumed="--resume" in sys.argv, cwd=os.getcwd(),
     keys=[k for k in os.environ if k.startswith("ANTHROPIC_")], offline=os.environ.get("UV_OFFLINE"),
-    mode=sys.argv[sys.argv.index("--permission-mode") + 1])))]))
+    mode=sys.argv[sys.argv.index("--permission-mode") + 1]) | (dict(shown=shown) if shown else {})))]))
 say(type="result", is_error=False, session_id=session)

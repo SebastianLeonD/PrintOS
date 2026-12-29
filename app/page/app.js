@@ -1,4 +1,6 @@
 import { PLATE, View, box, points } from '/view.js';
+import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
+export { $, ask, button, el, oops };
 
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text, ...more) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; e.append(...more); return e; }
@@ -12,7 +14,7 @@ async function ask(path, body, signal) {
   try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.getItem('printos') || '' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); }
   catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(Error('PrintOS does not answer. Is it open on the Mac? Trying again.'), { lost: true }); }
   if ($('#oops')?.dataset.lost) $('#oops').remove();
-  if (r.ok) return path.startsWith('/api/model') ? r.arrayBuffer() : r.json();
+  if (r.ok) return /^\/api\/(model|picture)\b/.test(path) ? r.arrayBuffer() : r.json();
   throw Object.assign(Error((await r.json().catch(() => ({}))).error || 'That did not work.'), { gone: r.status === 403 });
 }
 function oops(e) {
@@ -173,11 +175,13 @@ function home(h, s) {
   if (gaps.length) f.append(fold('What your printer does', 'measured', ...gaps.map((g) => el('p', '', g))));
 }
 function about(h, s, p) {
-  const busy = p.job?.busy, a = el('div', 'acts');
+  const busy = p.job?.busy, a = el('div', 'acts'), job = (cls, name, text) => { const b = button(cls, name, () => { b.disabled = true; send(text); }); b.disabled = busy || !!p.chat; return b; };
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
   if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
-  if (p.state === 'checked' && !busy) a.append(button('main', 'Get it ready to print', () => send('Get this ready to print: hand it over to the folder I print from, numbered after what is there.')));
-  if (['blocked', 'checked'].includes(p.state)) { const b = button(p.state === 'blocked' ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
+  if (p.state === 'checked' && !busy) a.append(job('main', 'Get it ready to print', JOBS.ready));
+  if (p.state === 'blocked') a.append(job('main', 'Fix it', JOBS.fix(p)));
+  if (['blocked', 'checked'].includes(p.state)) { const b = button('other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
+  if (['ready', 'checked', 'printed'].includes(p.state) && !busy) a.append(job('other', 'Second opinion', JOBS.review));
   if (!a.children.length) a.remove();
   if (!busy) {
     if (p.job?.text && !p.why.length) s.append(el('p', 'why', p.job.text)); for (const w of p.why) s.append(el('p', 'why', w));
@@ -185,11 +189,11 @@ function about(h, s, p) {
     if (p.state === 'empty' && p.log[0]) s.append(el('p', 'said', p.log[0].text));
     if (p.run && p.shape && p.shape !== p.run) s.append(el('p', 'quiet', `You still see version ${+p.shape.slice(4)}: version ${+p.run.slice(4)} stopped before it had a shape.`));
     const missing = Object.entries(p.tests || {}).filter(([, v]) => !v).map(([k]) => TESTS[k]);
-    if (['ready', 'checked'].includes(p.state) && missing.length) s.append(el('p', 'quiet', `Never tested: ${missing.join(' and ')}. Fine if nothing carries weight or moves.`));
+    if (['ready', 'checked'].includes(p.state) && missing.length) s.append(el('div', 'beside', null, el('p', 'quiet', `Never tested: ${missing.join(' and ')}. Fine if nothing carries weight or moves.`), job('other', 'Test it', JOBS.test(missing))));
   }
   if (p.state === 'ready' && !busy) {
     const say = (text) => { const box = el('textarea'); box.value = text; box.setAttribute('aria-label', 'How it came out'); const keep = button('main', 'Keep this', () => { const text = box.value; box.value = ''; ask('/api/result', { name: p.name, run: p.run, text }).then(load).catch((e) => { box.value = text; oops(e); }); }); q.replaceWith(box, el('div', 'acts', null, keep, button('other', 'Cancel', () => { box.value = ''; side(); }))); box.focus(); };
-    const q = el('div', 'acts', null, button('other', 'It works', () => say('Printed, and it works. ')), button('other', 'Something is wrong', () => { typing.value = 'I printed it, but '; typing.focus(); }));
+    const q = el('div', 'acts', null, button('other', 'It works', () => say('Printed, and it works. ')), button('other', 'Something is wrong', () => { typing.value = 'I printed it, but '; tray.invite(); typing.focus(); grow(); }));
     s.append(el('h2', '', 'Did you print it?'), q);
   }
   const f = el('div'); f.id = 'folds'; s.append(f);
@@ -241,6 +245,8 @@ function write(text) { // Claude's Markdown, as far as it is used in a chat. Onl
 function message(e) {
   const m = el('div', `msg ${e.who}`);
   if (e.who === 'ai') m.append(write(e.text));
+  else if (e.who === 'steps') m.append(steps(e, message));
+  else if (e.pictures) m.append(e.text, sent(open, e));
   else if (e.who === 'did' && e.detail) m.append(el('details', '', null, el('summary', '', e.text), el('pre', '', e.detail)));
   else if (e.who === 'ask') {
     const exact = e.detail && el('details', '', null, el('summary', '', 'Exactly what'), el('pre', '', e.detail));
@@ -255,17 +261,19 @@ function message(e) {
 }
 const seen = []; // what each line of the log was made of
 function paper() {
-  const log = $('#log'), body = $('#body'), low = body.scrollHeight - body.scrollTop - body.clientHeight < 80, all = chat.events.map((e) => JSON.stringify(e)), talks = all.length || chat.busy;
+  const log = $('#log'), body = $('#body'), low = body.scrollHeight - body.scrollTop - body.clientHeight < 80, list = rows(chat.events), all = list.map((e) => JSON.stringify(e)), talks = all.length || chat.busy;
   if (!talks) { log.replaceChildren(); seen.length = 0; paper.last = 0; } else {
     if (!log.children.length) log.append(el('div', 'bar', null, el('b', '', 'The talk'), forget()));
     while (log.children.length > seen.length + 1) log.lastChild.remove();
     while (seen.length > all.length) { seen.pop(); log.lastChild.remove(); }
-    all.forEach((t, i) => { if (seen[i] === t) return; const m = message(chat.events[i]); if (log.children[i + 1]) log.children[i + 1].replaceWith(m); else log.append(m); seen[i] = t; });
+    all.forEach((t, i) => { if (seen[i] === t) return; const m = message(list[i]), was = log.children[i + 1]; if (was?.matches('.steps') && was.querySelector('details').open && m.matches('.steps')) m.querySelector('details').open = true; if (was) was.replaceWith(m); else log.append(m); seen[i] = t; });
     if (chat.live) log.append(message({ who: 'ai', text: chat.live }));
     if (chat.busy) log.append(message({ who: 'note', text: chat.events.some((e) => e.who === 'ask' && !e.answer) ? 'Waiting for your answer' : `${chat.doing}, ${length2(Date.now() / 1000 - chat.began)}` }));
+    if (chat.next && !chat.next.back) log.append(waiting(open, chat.next, back));
     log.querySelector('.bar button').hidden = chat.busy;
   }
-  $('#stop').hidden = !chat.busy; $('#send').hidden = chat.busy;
+  if (chat.next?.back && front()) back();
+  keys();
   if (talks && (low || all.length > (paper.last ?? 0))) body.scrollTop = 1e7;
   paper.last = all.length;
 }
@@ -278,12 +286,12 @@ setInterval(() => { if (chat?.busy) paper(); if (parts.some((p) => p.job?.busy |
 
 async function listen() { // one question to the server stays open until there is news
   talk?.abort(); const mine = talk = new AbortController(), name = open; let at = 0, busy = false;
-  chat = null; seen.length = 0; paper.last = 0; $('#log').replaceChildren(); $('#body').scrollTop = 0; $('#stop').hidden = true; $('#send').hidden = false;
+  chat = null; seen.length = 0; paper.last = 0; $('#log').replaceChildren(); $('#body').scrollTop = 0; keys();
   while (!mine.signal.aborted) {
     try {
       const c = await ask(`/api/chat?name=${encodeURIComponent(name)}&seen=${at}`, null, mine.signal);
       if (mine.signal.aborted) return;
-      const ended = busy && !c.busy; at = c.seen; busy = c.busy; chat = c; paper();
+      const ended = busy && !c.busy; at = c.seen; busy = c.busy; chat = c; paper(); heed(name, part()?.title || 'something new', c.events.some((e) => e.who === 'ask' && !e.answer) ? 'asks' : busy || c.next && !c.next.back ? 'works' : null);
       if (ended) await load();
       if (ended && c.moved && !open) return go(c.moved);
       await new Promise((r) => setTimeout(r, 120));
@@ -292,10 +300,24 @@ async function listen() { // one question to the server stays open until there i
 }
 const typing = $('#say textarea');
 const grow = () => { typing.style.height = '44px'; typing.style.height = `${Math.min(180, typing.scrollHeight)}px`; };
-typing.oninput = grow;
+typing.oninput = () => { grow(); keys(); };
 typing.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#say').requestSubmit(); } };
-const send = (text) => { if (phone.matches && !level) { level = 1; room(); } return ask('/api/send', { name: open, text }).catch((x) => { typing.value ||= text; grow(); oops(x); }); };
-$('#say').onsubmit = (e) => { e.preventDefault(); const text = typing.value; if (!text.trim() || chat?.busy) return; typing.value = ''; grow(); send(text); };
+const can = () => !!chat && 'next' in chat; // an older server takes no pictures and keeps no second message
+function keys() { // while Claude works there is Stop, and Send as soon as there is something to send after it
+  const more = !!typing.value.trim() || tray.any(); $('#stop').hidden = !chat?.busy; $('#send').hidden = !!chat?.busy && !(more && can()); $('#add').hidden = !can();
+  $('#stop').classList.toggle('small', !$('#send').hidden);
+}
+function put(name, text, pics) { // back into the box it came from, before what was typed there since
+  const join = (now) => [text.trim(), now].filter(Boolean).join('\n');
+  if (name === open) { typing.value = join(typing.value); grow(); } else drafts[name] = join(drafts[name] || '');
+  tray.put(name, pics); keys();
+}
+const send = (text, pics = []) => { const name = open; if (phone.matches && !level) { level = 1; room(); }
+  return ask(pics.length ? '/api/pictures' : '/api/send', { name, text, later: true, ...(pics.length && { pictures: pics.map((p) => p.data) }) }).catch((x) => { put(name, text, pics); oops(x); }); };
+let taking = false;
+async function back() { if (taking) return; taking = true; const name = open; try { const m = await ask('/api/back', { name }); put(name, m.text, m.pictures.map(tray.made)); } catch (e) { oops(e); } taking = false; }
+$('#say').onsubmit = async (e) => { e.preventDefault(); const name = open; await tray.settled(); const text = typing.value; if (name !== open || !text.trim() && !tray.any() || chat?.busy && !can()) return; typing.value = ''; const pics = tray.empty(); grow(); keys(); send(text, pics); };
+tray.start(typing, can, () => { keys(); room(); });
 $('#stop').onclick = () => ask('/api/stop', { name: open }).catch(oops);
 typing.onfocus = () => { if (phone.matches && !level) { level = 1; room(); } };
 
@@ -303,15 +325,16 @@ typing.onfocus = () => { if (phone.matches && !level) { level = 1; room(); } };
 async function load() {
   try { ({ parts, gaps, phone: reach } = await ask('/api/parts')); } catch (e) { return oops(e); }
   if (open && !part()) return go('');
+  for (const p of parts) if (p.name !== open) heed(p.name, p.title, p.chat);
   side(); await stage();
 }
 function go(name, back) {
-  drafts[open] = typing.value; open = name; typing.value = drafts[open] || ''; grow();
+  drafts[open] = typing.value; open = name; typing.value = drafts[open] || ''; grow(); tray.show(open);
   typing.placeholder = name ? 'Ask, or say what to change' : 'Describe something to make';
   if (!back) history.pushState({ name }, '');
   side(); load(); listen();
 }
 onpopstate = (e) => go(e.state?.name || '', true);
 $('#home').onclick = () => go('');
-onfocus = () => load();
+onfocus = () => { load(); if (chat) paper(); };
 go('', true);

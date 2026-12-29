@@ -1,4 +1,5 @@
 """Opens the real page in a hidden Chrome, where there is one."""
+import base64
 import re
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from app import __main__ as server
+from app import __main__ as server, parts, pictures
 from core import __main__ as printos
 import test_app
 
@@ -50,6 +51,17 @@ class Opened(test_app.Served):
         self.assertIn("Put away", page)
         self.assertIn("2 parts need you", page)
         self.assertNotIn('role="alert"', page)
+
+    def test_the_talk_folds_its_steps_and_shows_its_pictures(self):
+        jpg = base64.b64decode("/9j/4AAQ")
+        did = dict(who="did", text="Look at a.py", detail="/a.py")
+        kept = pictures.take([base64.b64encode(jpg).decode()])
+        chats = parts.DATA / "chats"
+        chats.mkdir(parents=True)
+        printos.save(chats / "new.json", dict(session="s", events=[dict(who="me", text="See <b>this</b>", pictures=kept), did, did, dict(who="ai", text="Fine"), did]))
+        page = self.dom(self.app.key)
+        self.assertIn('alt="Picture 1 of 1 you sent: See &lt;b&gt;this&lt;/b&gt;" src="blob:', page)
+        self.assertEqual((page.count("<summary>Looked at 2 things</summary>"), page.count("<summary>Look at a.py</summary>")), (1, 3))
 
     def test_without_the_key_it_shows_nothing(self):
         page = self.dom("x" * 43)
