@@ -108,7 +108,7 @@ function measure(o) { // how wide and deep it really is, drawn beside it as on a
   return out;
 }
 
-const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, Tries, Look, laid, side: sideOf, tell: (text, picture) => { put(open, text, []); if (can() && picture) tray.add([new File([picture], 'place.png', { type: 'image/png' })]); if (phone.matches && !level) { level = 1; room(); } typing.focus(); }, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
+const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, Tries, Look, laid, side: sideOf, tell: (name, text, picture) => { if (name !== open) return; put(open, text, []); if (can() && picture) tray.add([new File([picture], 'place.png', { type: 'image/png' })]); if (phone.matches && !level) { level = 1; room(); } typing.focus(); }, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
 async function stage() {
   const turn = ++drawing, tags = $('#tags');
   if (!view) { $('#wait').textContent = 'This browser can\'t show 3D.'; return; }

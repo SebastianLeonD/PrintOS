@@ -1,6 +1,10 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — "Point at it" never gave an exact distance, and its tests passed
+- **Root cause:** the number of the model overwrote the direction of the side, both called `n`. The tests called the sums directly and never went through a tap. Two flats with a bend were also called round, with an invented radius.
+- **Fix:** the tests now tap through the real tool. Round needs four strips and every corner within 0.03 mm of the circle; sides that lean more than 0.06 degrees say "About"; two models have no distance. Found by a reviewer before it was live. The same review showed that importing `bd_warehouse` as a whole let a design script start programs: only its shapes, by name, are let through.
+
 ## 2026-12-29 — "Push on it" promised too much for short tabs and mixed plates
 - **Root cause:** the plastic within 2 mm of a held side was left out, because a false peak sits in the corner. But a short tab breaks just there: an 8 mm one was given 135 N where a sum by hand says 78. And the fill was averaged over all pieces on the plate, so a hollow one looked fuller beside a solid one.
 - **Fix:** beside the hold the average of each small piece counts, checked against five bars worked out by hand. Of several pieces the others count as solid. Found by a reviewer before it was live. It also found that an open model kept the Mac busy for 150 seconds, that quitting left the calculation running, and that a small hostile 3MF could keep it busy for an hour.
@@ -63,7 +67,3 @@
 ## 2026-12-29 — Strength used an outdated data sheet
 - **Root cause:** Bambu's old link still serves sheet V2.0 (39 and 35 MPa). V3.0 says 35 and 31.
 - **Fix:** 31 along and 14 across. A dated or versioned link is worth looking for.
-
-## 2026-12-29 — A test with a deliberate break kept failing after the break was undone
-- **Root cause:** the file went back within the same second and at the same size, so Python kept using its cached copy of the broken one.
-- **Fix:** delete `__pycache__`, or run such tests with `PYTHONDONTWRITEBYTECODE=1`.

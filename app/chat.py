@@ -24,7 +24,7 @@ WORD = r"""(?!=)(?:[\w./:,+@%=-]|'[^']*'|"[^"$`\\!]*")+"""
 COMMAND = re.compile(rf"cd ({WORD}) && (python3 -m core(?: {WORD})+)")
 SCRIPT = re.compile(r"\w[\w-]*\.py")
 # What a script that only draws needs. One that uses more is shown to the owner first.
-DRAWS_WITH = {"math", "cad", "build123d", "bd_warehouse", "cadquery", "numpy", "functools", "itertools", "collections", "dataclasses", "typing", "copy", "random", "json", "__future__"}
+DRAWS_WITH = {"math", "cad", "build123d", "cadquery", "numpy", "functools", "itertools", "collections", "dataclasses", "typing", "copy", "random", "json", "__future__"}
 REACHES = {"eval", "exec", "compile", "getattr", "setattr", "delattr", "vars", "globals", "locals", "open", "input", "breakpoint", "os", "sys", "subprocess", "shutil", "system",
            "builtins", "modules", "importlib", "pathlib", "Path", "codecs", "ctypeslib", "f2py", "load", "fromfile", "tofile", "save", "savetxt", "memmap"}
 TOLD = """You are the chat of the PrintOS app. The person types here, in a window or on a page, and sees your words, not your tool output.
@@ -62,6 +62,8 @@ def draws(text, folder):
             names = [node.attr]
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and (node.value.startswith(("/", "~")) or "../" in node.value):
             return False  # a path out of its own folder
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("bd_warehouse.") and not node.level and all(n[:1].isupper() for n in names):
+            modules = []  # its threads and screws. Not the module itself: that has ways to run text and to reach files
         for module in modules:
             top, *rest = module.split(".")
             if top not in DRAWS_WITH and not (top.isidentifier() and (folder / f"{top}.py").is_file()):

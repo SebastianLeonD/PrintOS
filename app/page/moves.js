@@ -34,7 +34,7 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tr
   const panel = document.querySelector('#shows'), mark = document.querySelector('#mark'), calm = matchMedia('(prefers-reduced-motion:reduce)');
   let mode = null, playing = 0, shown = '';
   const stop = () => { cancelAnimationFrame(playing); playing = 0; const b = panel.querySelector('.play'); if (b) b.textContent = 'Play'; };
-  const leave = () => { const was = mode?.kind; stop(); mode?.over?.(); mode = null; clear(false); stage().then(() => panel.querySelector(`[data-kind=${was}]`)?.focus()); };
+  const leave = () => { const was = mode?.kind; stop(); mode?.over?.(); mode = null; clear(false); return stage().then(() => panel.querySelector(`[data-kind=${was}]`)?.focus()); };
 
   const looking = Look?.({ view, box, el, button, side, laid, tell, leave, redraw: () => stage() }), start = Tries?.({ view, box, el, button, ask, oops, SAFE, leave, redraw: () => stage() });
   // Without a mouse: Shift and the arrow keys move the ring, Enter taps there.
@@ -124,7 +124,7 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE, Tr
       view.inset.more = me ? panel.offsetHeight + 14 : 0; sit();
       if (!me) return { ...scene, onframe: (at) => { before?.(at); sit(); } };
       if (me.scene) return { ...scene, ...me.close?.(one), bodies: me.scene(one), decals: scene.decals.filter((d) => d.id.startsWith('cm')),
-        onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(), here = s ? to(s) : aim; mark.hidden = !here; if (here) { const [x, y] = here; mark.style.transform = `translate(${x}px,${y}px)`; me.framed?.(canvas, here); } } };
+        onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(), seen = s && to(s), here = aim || seen; mark.hidden = !here; if (here) { const [x, y] = here; mark.style.transform = `translate(${x}px,${y}px)`; me.framed?.(canvas, seen || here); } } };
       const { lo, hi } = me.around, size = hi.map((v, i) => v - lo[i]), at = [one.mid[0] - (lo[0] + hi[0]) / 2, one.mid[1] - (lo[1] + hi[1]) / 2, -lo[2]];
       return { ...scene, high: size[2], mid: [one.mid[0], one.mid[1], size[2] * .45], radius: Math.max(14, Math.hypot(...size) / 2 * 1.2), bodies: me.bodies.map((b) => ({ ...b, at })), decals: scene.decals.filter((d) => d.id.startsWith('cm')),
         onframe: (to) => { before?.(to); sit(); const s = mode === me && me.spot(); mark.hidden = !s; if (s) { const [x, y] = to(s.map((v, i) => v + at[i])); mark.style.transform = `translate(${x}px,${y}px)`; } } };

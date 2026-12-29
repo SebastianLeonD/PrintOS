@@ -113,7 +113,9 @@ class Designing(Folder):
         script = one / "inputs/make.py"
         for text, good in (("import subprocess", False), ("os.system('x')", False), ("from urllib.request import urlopen", False), ("shutil.rmtree('/')", False), ("__import__('os')", False),
                            ("from pathlib import Path", False), ("eval('1')", False), ("import \uff53ubprocess", False), ("math.\uff53ystem('x')", False), ("import json\njson.codecs.open('x')", False),
-                           ("import random\nrandom._os", False), ("import pty", False), ("().__class__", False), ("from math import os", False), ("import cad.os", False), ("getattr(a, 'b')", False),
+                           ("import random\nrandom._os", False), ("import pty", False), ("from bd_warehouse.thread import IsoThread\nfrom bd_warehouse.gear import SpurGear as G", True), ("import bd_warehouse.fastener as f", False),
+                           ("import bd_warehouse", False), ("from bd_warehouse import fastener", False), ("from bd_warehouse.fastener import resources", False), ("from bd_warehouse.fastener import *", False),
+                           ("from bd_warehouse.fastener import IsoThread, is_safe", False), ("from bd_warehouse.fastener import Path", False), ("().__class__", False), ("from math import os", False), ("import cad.os", False), ("getattr(a, 'b')", False),
                            ("open('x', 'w')", False), ("part.export('/tmp/x.stl')", False), ("part.export('../x.stl')", False), ("# /// script\n# dependencies = ['x']\n# ///", False), ("width = ", False),
                            ("import math\nimport build123d as bd\nfrom cad import model\nfrom can import can\n# remove the sharp edge of the coordinate system\n"
                             "@model\ndef a():\n    return bd.Box(1, 2, 3)\nif __name__ == '__main__':\n    a().export('a.stl')\n", True)):
