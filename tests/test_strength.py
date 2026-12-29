@@ -123,7 +123,7 @@ class Picture(unittest.TestCase):
                 self.assertEqual(got["bends"][n], [0, 0, .4] if pose == (0, 0, 0) else [0, -.4, 0])
 
     def test_plastic_without_any_stress_is_the_strongest(self):
-        got = self.drawn((0, 0, 0), dat=DAT.replace("4.0E+00", "0.0E+00"))
+        got = self.drawn((0, 0, 0), dat=DAT.replace("4.0E+00", "0.0E+00").replace("2.0E+00", "0.0E+00"))
         self.assertEqual(max(filter(None, got["times"])), 99)
 
     def test_only_the_outside_and_the_right_way_round(self):

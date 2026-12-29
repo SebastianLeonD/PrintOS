@@ -211,8 +211,8 @@ function about(h, s, p) {
   if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
   if (p.state === 'checked' && !busy) a.append(job('main', 'Get it ready to print', JOBS.ready));
   const stale = p.why?.length && p.why.every((w) => w.startsWith('The design or settings changed after')); // nothing to fix, only to slice
-  if (p.state === 'blocked' && !stale) a.append(job(p.hand?.undo ? 'other' : 'main', 'Fix it', JOBS.fix(p)));
-  if (p.state === 'blocked') { const b = button(stale && !p.hand?.undo ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
+  if (p.state === 'blocked' && !stale && !busy) a.append(job(p.hand?.undo ? 'other' : 'main', 'Fix it', JOBS.fix(p)));
+  if (p.state === 'blocked' && !busy) a.append(button(stale && !p.hand?.undo ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })));
   if (['ready', 'checked', 'printed'].includes(p.state) && !busy) a.append(job('other', 'Second opinion', JOBS.review));
   if (!a.children.length) a.remove();
   if (!busy) {
