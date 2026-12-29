@@ -396,6 +396,13 @@ class Project(Workbench):
         changed = {"different_settings_to_system": settings["different_settings_to_system"]}
         self.assertIn("different_settings_to_system should be", printos.check(plate, changed, 1)[0][0])
 
+    def test_orient_leaves_out_the_same_pose_spun_on_the_plate(self):
+        self.start(rotate=[0, 0, 90])
+        poses = [line.split("  ")[0].strip() for line in self.run_("orient").splitlines() if line[:1] in "-0123456789"]
+        self.assertEqual(len(poses), 6, poses)  # its own, and five that stand on another side
+        self.assertIn("0,0,90", poses)
+        self.assertNotIn("0,0,0", poses)
+
     def test_orient_compares_and_changes_nothing(self):
         self.start()
         table = self.run_("orient", "--pose=45,0,0")
@@ -513,6 +520,7 @@ class Sizes(Workbench):
         plate = self.root / "plate.3mf"
         fake_studio.write(plate, {}, warnings=("not_support_traditional_timelapse", "bed_too_hot", "bed_too_hot"))
         self.assertEqual(printos.check(plate, {}, 1)[1]["warnings"], ["bed_too_hot"])  # the first is on every A1 slice
+        self.assertEqual(printos.check(plate, {}, 1)[1]["studio"], "02.09.02.65")
         self.ask(dict(what="length", mm=40, along="X"))
         run = printos.record(self.p / "runs/run-0001")
         run["facts"]["warnings"] = ["bed_too_hot"]

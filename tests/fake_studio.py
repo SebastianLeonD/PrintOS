@@ -50,13 +50,14 @@ STAY = "1 0 0 0 1 0 0 0 1 0 0 -5"
 
 def write(path, settings, objects=1, gcode=GOOD, outside="false", skipped="false", md5=None, plates=1,
           parts=(("bar.stl", BAR, STAY),), warnings=("not_support_traditional_timelapse",)):
+    version = '<header_item key="X-BBL-Client-Type" value="slicer"/><header_item key="X-BBL-Client-Version" value="02.09.02.65"/>'
     listed = f'<object skipped="{skipped}"/>' * objects
     plate = (f'<plate><metadata key="outside" value="{outside}"/><metadata key="prediction" value="600"/>'
              f'<metadata key="weight" value="10"/>{listed}'
              + "".join(f'<warning msg="{w}" level="2"/>' for w in warnings) + "</plate>")
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("Metadata/project_settings.config", json.dumps(settings))
-        z.writestr("Metadata/slice_info.config", f"<config>{plate * plates}</config>")
+        z.writestr("Metadata/slice_info.config", f"<config><header>{version}</header>{plate * plates}</config>")
         z.writestr("Metadata/plate_1.gcode", gcode)
         z.writestr("Metadata/plate_1.gcode.md5", md5 or hashlib.md5(gcode.encode()).hexdigest())
         z.writestr("Metadata/plate_1.png", b"picture")
