@@ -6,6 +6,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models and splits them into bodies. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
 - `graphify-out/`: optional map of how notes, skills and code connect, redrawn by Graphify on every commit, never published.
 - `profiles/`: printer, process, filament, plate and colour, by Bambu Studio preset name.
+- `skills/fit/printed_joints.py`: hinges and clips that were printed and worked, to copy into a project, so that its record holds the exact shape. Only printed sizes; a part goes in after it has worked for real.
 - `knowledge/`: short notes with sources. `integrations/`: the MCP server and other projects.
 
 ## A project (kept outside this repository)

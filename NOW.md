@@ -21,7 +21,7 @@ Reading status from a real printer, other printers, Linux and Windows, more than
 
 ## Next, in order
 1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
-2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works. The 0.2 and 0.3 mm hinges and the 1.2 mm clip have.
+2. More ready-made joints in `skills/fit/printed_joints.py`: it has two hinges and two clips. Next would be a screw mount, once one has been printed and works. All were printed lying flat; none stands upright.
 3. Lighter shapes: tried and parked on the local branch `lighten`. It works, but at normal infill a thinner plate does nearly as well and prints faster. Take it up for long parts printed solid.
 4. Rebuild a part from photos and a few measurements.
 

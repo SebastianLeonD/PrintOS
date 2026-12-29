@@ -1,6 +1,7 @@
 # Joints, fasteners and motion
 Use when: designing snap fits, dovetails, hinges, magnets, axles or gears.
 Clearances and magnet holes: [fits.md](fits.md). Threads, screws and inserts: [threads.md](threads.md).
+Ready to use, in the sizes that were printed and worked: hinges and clips in [printed_joints.py](../skills/fit/printed_joints.py).
 ## Snap fit
 - Measured, one A1, white PLA, two arms 12 x 1.2 x 5 mm lying flat, 0.15 mm play, both faces sloped (catch 45 degrees): hooks of 0.5, 0.8 and 1.2 mm
   all click in, none was reported cracked, and all come out by hand. 0.5 lets go at a very slight pull, 0.8 a little later, 1.2 needs a firm pull.
