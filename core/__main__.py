@@ -42,12 +42,14 @@ def junk(path):
 
 
 def snapshot(project, config):
-    """What the print depends on: every input file and the choices in project.json, but not the request text."""
+    """What the print depends on: input files, choices in project.json and Bambu's presets, but not the request text."""
     inputs = project / "inputs"
     files = {str(f.relative_to(inputs)): digest(f) for f in sorted(inputs.rglob("*"))
              if f.is_file() and not junk(f.relative_to(inputs))}
     choices = {k: v for k, v in config.items() if k != "request"}
-    return {"files": files, "choices": choices, "profile": profile(config)}
+    presets, _ = slicer.configure(profile(config), config["settings"])
+    return {"files": files, "choices": choices, "profile": profile(config),
+            "presets": hashlib.sha256(json.dumps(presets, sort_keys=True).encode()).hexdigest()}
 
 
 def profile(config):
@@ -77,14 +79,16 @@ def history(project):
     return read(path) if path.exists() else []
 
 
-def untested(project):
-    """The last file handed over, if nobody has said how it printed."""
-    for event in reversed(history(project)):
-        if event["kind"] == "result":
-            return None
+def handed_over(project):
+    """The run last copied for printing, and whether anyone has said how it came out."""
+    run, answered = None, True
+    for event in history(project):
         if event["kind"] == "ready":
-            return event["run"]
-    return None
+            answered = answered and run == event["run"]
+            run = event["run"]
+        elif event["kind"] == "result" and event["run"] == run:
+            answered = True
+    return run, answered
 
 
 def build(project, config, folder):
@@ -128,7 +132,9 @@ def slice_run(project, config, why):
         if config["settings"].get(key) is None:
             raise ValueError(f"Decide {key} under settings in project.json first. See skills/print/SKILL.md")
     before = snapshot(project, config)
-    for number in range(len(runs(project)) + 1, 10000):
+    number = int(runs(project)[-1].name[4:]) if runs(project) else 0
+    while True:
+        number += 1
         folder = project / "runs" / f"run-{number:04d}"
         try:
             folder.mkdir(parents=True)
@@ -137,6 +143,7 @@ def slice_run(project, config, why):
             continue
     run = dict(date=f"{datetime.now():%Y-%m-%d %H:%M}", why=why, state="unfinished", inputs=before)
     save(folder / "run.json", run)
+    report(project, config)  # so the page never shows the older run as current if this one is stopped
     try:
         presets, want = slicer.configure(before["profile"], config["settings"])
         placed, run["sizes"] = place(build(project, config, folder), folder, config["rotate"])
@@ -170,11 +177,15 @@ def status(project, config):
     folder = runs(project)[-1]
     run = record(folder)
     if run["state"] != "done":
-        return folder, run.get("problems") or [f"{folder.name} never finished. Slice again"], []
+        return folder, run.get("problems") or [f"{folder.name} is still running or was stopped. Slice again if nothing is running"], []
     plate = folder / "slice.3mf"
     if not plate.is_file() or digest(plate) != run["sha256"]:
         return folder, ["The sliced file changed after it was checked. Slice again"], []
-    if run["inputs"] != snapshot(project, config):
+    try:
+        now = snapshot(project, config)
+    except (OSError, ValueError, KeyError) as exc:
+        return folder, [f"project.json has a mistake: {exc}"], []
+    if run["inputs"] != now:
         return folder, ["The design or settings changed after this slice. Slice again"], []
     _, want = slicer.configure(profile(config), config["settings"])
     return folder, [], check(plate, want, len(config["models"]))[0]
@@ -209,9 +220,9 @@ def report(project, config):
         if (folder / "preview.png").is_file():
             out += ["", f"![Preview](runs/{folder.name}/preview.png)", ""]
         out += [f"- {line}" for line in summary(run)] + [""]
-    waiting = untested(project)
-    if waiting:
-        out += [f"**Not known yet:** how {waiting} printed.", ""]
+    printed, answered = handed_over(project)
+    if not answered:
+        out += [f"**Not known yet:** how {printed} printed.", ""]
     out += ["## Notes and results", ""]
     out += [f"- {e['date']} {e['kind']}{' ' + e['run'] if e.get('run') else ''}: {e['text']}"
             for e in reversed(history(project))]
@@ -220,7 +231,7 @@ def report(project, config):
         run = record(past)
         facts = run.get("facts") or {}
         numbers = f" {facts['minutes']} min, {facts['grams']} g." if facts else ""
-        verdict = "failed" if run["state"] != "done" else "problems found" if run["problems"] else "passed"
+        verdict = "unfinished" if run["state"] == "unfinished" else "failed" if run["state"] != "done" else "problems found" if run["problems"] else "passed"
         out.append(f"- {past.name} {run['date']} {verdict}:{numbers} {run['why']}")
     save(project / "PROJECT.md", "\n".join(out) + "\n")
 
@@ -248,6 +259,8 @@ def ready(project, config, target, reason):
             raise ValueError("Blocked:\n" + "\n".join(problems) + "\nFix it, or ask the owner and pass --override with their reason")
         if not owner_accepts(problems, reason):
             raise ValueError("Still blocked: the owner did not accept it")
+        if status(project, read(project / "project.json")) != (folder, [], problems):
+            raise ValueError("Something changed while the owner was deciding. Run status and ask again")
         log(project, kind="override", run=folder.name, text=f"{reason} | " + "; ".join(problems))
     copy = target.with_name(f".{target.name}.new")
     shutil.copyfile(folder / "slice.3mf", copy)
@@ -343,19 +356,22 @@ def main(argv=None):
                                             rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))
         print(f"Created {project}. Put the design in inputs/ and fill in project.json. See skills/design/SKILL.md")
     config = read(project / "project.json")
-    failed = []
     if args.command == "orient":
         return orient(project, config, [tuple(map(float, p.split(","))) for p in args.pose])
-    if args.command == "slice":
-        if not args.why.strip():
-            raise ValueError("Say what changed and why")
-        slice_run(project, config, args.why.strip())
-    if args.command == "note":
-        latest = runs(project)[-1].name if runs(project) else None
-        log(project, kind="result" if args.result else "note", run=untested(project) or latest, text=args.text)
-    if args.command == "ready":
-        ready(project, config, args.target.resolve(), args.override)
-    report(project, config)
+    try:
+        if args.command == "slice":
+            if not args.why.strip():
+                raise ValueError("Say what changed and why")
+            slice_run(project, config, args.why.strip())
+        if args.command == "note":
+            latest = runs(project)[-1].name if runs(project) else None
+            log(project, kind="result" if args.result else "note", text=args.text,
+                run=args.result and handed_over(project)[0] or latest)
+        if args.command == "ready":
+            ready(project, config, args.target.resolve(), args.override)
+    finally:
+        report(project, config)
+    failed = []
     if args.command in ("slice", "status"):
         folder, stale, problems = status(project, config)
         failed = stale + problems
@@ -364,8 +380,9 @@ def main(argv=None):
         if not failed:
             print(f"Checks passed for {folder.name}. Look at {folder / 'preview.png'} too: "
                   "checks cannot tell whether it is the object the owner wanted.")
-    if args.command != "note" and untested(project):
-        print(f"Nobody has recorded how {untested(project)} printed. Ask the owner, then use note --result.")
+    printed, answered = handed_over(project)
+    if args.command != "note" and not answered:
+        print(f"Nobody has recorded how {printed} printed. Ask the owner, then use note --result.")
     if failed:
         raise ValueError("NOT ready to print:\n" + "\n".join(failed))
 

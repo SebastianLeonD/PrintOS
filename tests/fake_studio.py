@@ -36,7 +36,7 @@ if __name__ == "__main__":
     if os.environ.get("FAKE_FAIL"):
         sys.exit("fake slicer failure")
     settings = {}
-    for option in ("--load-settings", "--load-filaments"):
+    for option in {"--load-settings", "--load-filaments"} & set(args):
         for name in args[args.index(option) + 1].split(";"):
             settings |= json.loads(Path(name).read_text())
     settings |= json.loads(os.environ.get("FAKE_SETTINGS", "{}"))

@@ -8,5 +8,5 @@ description: Create or change a printable object. Use for any request to make, m
 4. Make the script test itself. Assert the requested sizes, one valid solid per part, and that moving parts clear each other through the whole movement. A failed assert stops the print.
 5. In `project.json` set `build` to the command as a list, and `models` to the STL files it writes:
    `"build": ["uv", "run", "--python", "3.12", "--with", "cadquery>=2.6,<2.8", "python", "make.py"], "models": ["clip.stl"]`
-   For a downloaded STL, leave `build` empty.
+   For a downloaded STL, leave `build` empty. If some parts are scripted and one is downloaded, have the script write out the downloaded one too.
 6. Continue with the print skill.

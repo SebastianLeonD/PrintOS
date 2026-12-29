@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -146,11 +147,19 @@ class Project(unittest.TestCase):
 
     def test_an_interrupted_slice_is_not_a_pass(self):
         self.start()
-        with mock.patch.object(slicer, "run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+        self.run_("slice", "--why", "good")
+        seen = []
+
+        def killed(*_):
+            seen.append(self.page())  # what is on the page if the computer stops right now
+            raise KeyboardInterrupt
+        with mock.patch.object(slicer, "run", side_effect=killed), self.assertRaises(KeyboardInterrupt):
             self.run_("slice", "--why", "x")
-        self.assertIn("never finished", self.run_("status", ok=False))
-        (self.p / "runs/run-0002").mkdir()  # the computer stopped before anything was written
-        self.assertIn("never finished", self.run_("status", ok=False))
+        self.assertNotIn("**Checks passed**", seen[0])
+        self.assertIn("run-0002 is still running or was stopped", seen[0])
+        self.assertIn("was stopped", self.run_("status", ok=False))
+        (self.p / "runs/run-0003").mkdir()  # the computer stopped before anything was written
+        self.assertIn("was stopped", self.run_("status", ok=False))
         self.run_("slice", "--why", "again")
 
     def test_only_the_owner_can_accept_a_failed_check(self):
@@ -166,6 +175,45 @@ class Project(unittest.TestCase):
         self.assertTrue(self.target.exists())
         self.assertIn("override run-0001: test piece | ", self.page())
         self.assertIn("NOT ready to print", self.page())
+
+    def test_a_change_while_the_owner_decides_cancels_the_yes(self):
+        self.start()
+        self.run_("slice", "--why", "x", ok=False, FAKE_GCODE=LOOSE)
+
+        def yes_but_edited(*_):
+            (self.p / "inputs/new.txt").write_text("x")
+            return True
+        with mock.patch.object(printos, "owner_accepts", side_effect=yes_but_edited):
+            self.assertIn("Something changed", self.run_("ready", self.target, "--override", "x", ok=False))
+        self.assertFalse(self.target.exists())
+
+    def test_deleting_old_runs_is_safe(self):
+        self.start()
+        for _ in range(4):
+            self.run_("slice", "--why", "x")
+        for n in (1, 2, 3):
+            shutil.rmtree(self.p / f"runs/run-000{n}")
+        self.run_("slice", "--why", "x", ok=False, FAKE_FAIL="1")
+        self.assertIn("fake slicer failure", self.run_("ready", self.target, ok=False))
+        self.assertTrue((self.p / "runs/run-0005").exists())
+
+    def test_the_page_follows_every_command(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        (self.p / "inputs/new.txt").write_text("x")
+        self.run_("ready", self.target, ok=False)
+        self.assertNotIn("**Checks passed**", self.page())
+        self.config(profile_changes={"layer_height": 0.2})
+        self.run_("note", "kept even with a mistake in project.json")
+        self.assertIn("kept even with a mistake", self.page())
+        self.assertIn("layer_height", self.page())
+
+    def test_a_bambu_studio_update_needs_a_new_slice(self):
+        self.start(settings={"wall_loops": 6, "sparse_infill_density": "50%", "enable_support": True, "nozzle_temperature": 215})
+        self.run_("slice", "--why", "x")
+        preset = self.root / "presets/filament/Generic PLA @BBL A1.json"
+        preset.write_text(preset.read_text().replace('"PLA"]', '"PLA"], "fan": ["80"]'))
+        self.assertIn("Slice again", self.run_("status", ok=False))
 
     def test_the_question_needs_a_real_yes(self):
         for said, accepted in (("button returned:Use it anyway, gave up:false", True), ("button returned:Keep blocked, gave up:false", False),
@@ -200,6 +248,12 @@ class Project(unittest.TestCase):
         self.run_("note", "fits well", "--result")
         self.assertIn("result run-0001: fits well", self.page())
         self.assertNotIn("Ask the owner", self.run_("status"))
+        self.run_("note", "snapped after a week", "--result")
+        self.run_("note", "thicker next time")
+        self.assertIn("result run-0001: snapped", self.page())
+        self.assertIn("note run-0002: thicker", self.page())
+        self.run_("ready", self.target)
+        self.assertIn("how run-0002 printed", self.run_("status"))
 
     def test_refused_places_and_names(self):
         self.assertIn("public", self.run_("new", "x", ok=False, project=printos.ROOT / "mine"))
@@ -217,7 +271,7 @@ class Project(unittest.TestCase):
         self.config(models=["clip.stl"], profile_changes={"nozle": 1})
         self.assertIn("nozle", self.run_("slice", "--why", "x", ok=False))
         self.config(profile_changes={}, settings={"wall_loops": 1, "sparse_infill_density": "5%", "enable_support": 0, "bed": 9})
-        self.assertIn("printer profile", self.run_("slice", "--why", "x", ok=False))
+        self.assertIn("filament_bed", self.run_("slice", "--why", "x", ok=False))
 
     def test_profile_changes_reach_the_slicer(self):
         self.start(profile_changes={"filament": "Generic PETG @BBL A1", "colour": "#000000"})

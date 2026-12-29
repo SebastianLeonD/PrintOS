@@ -7,11 +7,12 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 CELL = 0.4    # mm, about one line width
-REACH = 3     # cells: a line this close to plastic below is held up by it
+HOLD = 1.3    # mm: a line this close to plastic below, seen from above, is held up by it
 BELOW = 0.65  # mm: supports stop a little under the part, so look this far down
 # Longest line in mm that may be laid over nothing. A bridge is straight and held at both ends; a loose line is not.
 # 5 is where bridges stop being clean (knowledge/orientation.md). 10 is a cautious choice, not a measured limit.
-LIMITS = {"loose": 5, "bridge": 10}
+# A floating line touches nothing anywhere: the part starts in mid-air there, however small it is.
+LIMITS = {"loose": 5, "bridge": 10, "floating": 1}
 
 
 def same(found, wanted):
@@ -45,21 +46,29 @@ def path_points(x, y, nx, ny, word):
 
 
 def toolpath(lines):
-    """Filament length by feature, and the longest loose line and the longest bridge as (mm, x, y, z, feature)."""
+    """Filament length by feature, and the longest line of each kind in LIMITS as (mm, x, y, z, feature)."""
     x = y = z = run = 0.0
-    kind, first, layers, below, here = "", None, {}, [], set()
+    kind, first, layers, below, here = "", None, {}, [], {}
     anchor = None  # where the line last touched something, if it did
     plastic = {}
-    worst = {"loose": (0, 0, 0, 0, ""), "bridge": (0, 0, 0, 0, "")}
+    worst = dict.fromkeys(LIMITS, (0, 0, 0, 0, ""))
+    near = [(a, b) for a in range(-4, 5) for b in range(-4, 5)]
+
+    def held(px, py):
+        i, j = round(px / CELL), round(py / CELL)
+        if z == first or any((i, j) in cells for cells in below):
+            return True
+        return any((i + a, j + b) in cells and math.dist(cells[i + a, j + b], (px, py)) <= HOLD
+                   for cells in below for a, b in near)
 
     def finish(end=None):
         nonlocal run
         if run:
             straight = anchor and end and math.dist(anchor, end) > 0.9 * run
-            slot = "bridge" if straight else "loose"
+            slot = "bridge" if straight else "loose" if anchor or end else "floating"
             if run > worst[slot][0]:
                 px, py = end or (x, y)
-                worst[slot] = (round(run, 1), round(px), round(py), z, kind)
+                worst[slot] = (run, round(px), round(py), z, kind)
         run = 0.0
 
     for line in lines:
@@ -70,7 +79,7 @@ def toolpath(lines):
             anchor = None
             z = float(line[12:])
             first = z if first is None else first
-            here = layers.setdefault(z, set())
+            here = layers.setdefault(z, {})
             layers = {h: cells for h, cells in layers.items() if h > z - BELOW or h == z}
             below = [cells for h, cells in layers.items() if h < z - 0.01]
         elif re.match(r"M82\b", line):
@@ -79,15 +88,13 @@ def toolpath(lines):
             word = {k: float(v) for k, v in re.findall(r"([GXYEIJ])(-?(?:\d+\.?\d*|\.\d+))", line.partition(";")[0])}
             nx, ny = word.get("X", x), word.get("Y", y)
             moves = (nx, ny) != (x, y) or "I" in word or "J" in word
-            if word.get("E", 0) > 0 and moves and first is not None and kind and kind != "Custom":
+            if word.get("E", 0) > 0 and moves and first is not None and kind not in ("", "Custom"):
                 plastic[kind] = plastic.get(kind, 0) + word["E"]
                 step, points = path_points(x, y, nx, ny, word)
                 for px, py in points:
-                    i, j = round(px / CELL), round(py / CELL)
-                    here.add((i, j))
-                    if z == first or any((i, j) in cells for cells in below) or any(
-                            (i + a, j + b) in cells for cells in below
-                            for a in range(-REACH, REACH + 1) for b in range(-REACH, REACH + 1)):
+                    here[round(px / CELL), round(py / CELL)] = px, py
+                    # The slicer steps out by itself between a support and its denser top.
+                    if kind == "Support transition" or held(px, py):
                         finish((px, py))
                         anchor = (px, py)
                     else:
@@ -137,15 +144,19 @@ def check(path, want, objects):
             grams = float(meta["weight"])
             facts = dict(minutes=round(float(meta["prediction"]) / 60), grams=round(grams, 1),
                          support_grams=round(grams * support / total, 1),
-                         loose_mm=worst["loose"][0], bridge_mm=worst["bridge"][0],
+                         loose_mm=round(max(worst["loose"][0], worst["floating"][0]), 1),
+                         bridge_mm=round(worst["bridge"][0], 1),
                          studio=next((h.get("value") for h in info.iter("header_item")
                                       if h.get("key") == "X-BBL-Client-Version"), "unknown"))
-            for slot, how in (("loose", "sticks out over nothing"), ("bridge", "spans a gap")):
+            for slot, how, fix in (
+                    ("floating", "starts in mid-air", "Turn the part or turn supports on"),
+                    ("loose", "sticks out over nothing", "Turn the part, turn supports on, or change that spot in the design"),
+                    ("bridge", "spans a gap", "Turn the part or turn supports on. If it is hidden inside the part, use denser infill")):
                 length, px, py, height, kind = worst[slot]
                 if length > LIMITS[slot]:
                     problems.append(
-                        f"{length} mm of {kind.lower()} {how} at height {height} mm (x {px}, y {py}), limit "
-                        f"{LIMITS[slot]}. Turn the part, turn supports on, or change that spot in the design")
+                        f"{length:.1f} mm of {kind.lower()} {how} at height {height} mm (x {px}, y {py}), "
+                        f"limit {LIMITS[slot]}. {fix}")
     except (BadZipFile, OSError, KeyError, ValueError, TypeError, ET.ParseError) as exc:
         problems.append(f"Cannot read the sliced file: {exc!r}")
     return problems, facts

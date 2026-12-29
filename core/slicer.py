@@ -41,7 +41,8 @@ def configure(profile, settings):
             "nozzle_diameter": machine["nozzle_diameter"], "filament_type": filament["filament_type"]}
     for key, value in settings.items():
         if key in want or key in machine:
-            raise ValueError(f"{key} belongs to the printer profile. Change it with profile_changes")
+            raise ValueError(f"{key} belongs to the printer profile. Use profile_changes, or for a filament "
+                             f"value its own name, such as filament_{key.removeprefix('filament_')}")
         target = filament if key in filament else process
         target[key] = [text(value)] if isinstance(target.get(key), list) else text(value)
         want[key] = value

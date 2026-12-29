@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/bambu"))
+import fake_studio
 try:
     import lan
     import server
@@ -28,6 +29,38 @@ class Settings(unittest.TestCase):
             for key in ("outputdir", "export_3mf", "load_settings", "post_process", "speeds", "missing", "-x"):
                 with self.subTest(key), self.assertRaises(ValueError):
                     server.overrides(existing, {key: "/tmp/x"})
+
+
+    def test_apply_settings_writes_a_new_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            studio = d / "studio"
+            studio.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).with_name("fake_studio.py")}" "$@"\n')
+            studio.chmod(0o755)
+            fake_studio.write(d / "a.3mf", {"wall_loops": "2"})
+            before = (d / "a.3mf").read_bytes()
+            with mock.patch.object(server, "STUDIO", studio), mock.patch.object(server, "preset", return_value={"wall_loops": "2"}), \
+                    mock.patch.dict("os.environ", FAKE_SETTINGS='{"wall_loops": "4"}'):
+                done = [server.apply_settings(str(d / "a.3mf"), {"wall_loops": 4}) for _ in range(2)]
+                self.assertEqual([Path(r["project"]).name for r in done], ["a-updated.3mf", "a-updated-2.3mf"])
+                self.assertEqual(done[0]["settings"], {"wall_loops": "4"})
+                self.assertEqual((d / "a.3mf").read_bytes(), before)
+                with mock.patch.dict("os.environ", FAKE_FAIL="1"), self.assertRaisesRegex(RuntimeError, "fake slicer failure"):
+                    server.apply_settings(str(d / "a.3mf"), {"wall_loops": 4})
+
+
+@unittest.skipUnless(lan, "needs paho-mqtt")
+class PrinterFile(unittest.TestCase):
+    def test_the_access_code_file_must_be_private(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(lan.Path, "home", return_value=Path(d)):
+            with self.assertRaisesRegex(RuntimeError, "Set up"):
+                lan.status()
+            path = Path(d) / ".config/bambu-mcp/printer.json"
+            path.parent.mkdir(parents=True)
+            path.write_text("{}")
+            path.chmod(0o644)
+            with self.assertRaisesRegex(RuntimeError, "chmod 600"):
+                lan.status()
 
 
 @unittest.skipUnless(lan and shutil.which("openssl"), "needs paho-mqtt and openssl")
