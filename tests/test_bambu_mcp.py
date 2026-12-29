@@ -37,7 +37,8 @@ class Settings(unittest.TestCase):
             studio = d / "studio"
             studio.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).with_name("fake_studio.py")}" "$@"\n')
             studio.chmod(0o755)
-            fake_studio.write(d / "a.3mf", {"wall_loops": "2"})
+            fake_studio.write(d / "a.3mf", {"wall_loops": "2", "different_settings_to_system": ["brim_type", "nozzle_temperature", ""]})
+            fake_studio.write(d / "plain.3mf", {"wall_loops": "2", "filament_settings_id": ["PLA", "PETG"]})
             before = (d / "a.3mf").read_bytes()
             with mock.patch.object(server, "STUDIO", studio), mock.patch.object(server, "preset", return_value={"wall_loops": "2"}), \
                     mock.patch.dict("os.environ", FAKE_SETTINGS='{"wall_loops": "4"}'):
@@ -45,6 +46,10 @@ class Settings(unittest.TestCase):
                 self.assertEqual([Path(r["project"]).name for r in done], ["a-updated.3mf", "a-updated-2.3mf"])
                 self.assertEqual(done[0]["settings"], {"wall_loops": "4"})
                 self.assertEqual((d / "a.3mf").read_bytes(), before)
+                # Bambu Studio's window drops any change that is not on this list.
+                plain = server.apply_settings(str(d / "plain.3mf"), {"wall_loops": 4})
+                for made, listed in ((done[0], ["brim_type;wall_loops", "nozzle_temperature", ""]), (plain, ["wall_loops", "", "", ""])):
+                    self.assertEqual(server.inspect_project(made["project"])["settings"]["different_settings_to_system"], listed)
                 with mock.patch.dict("os.environ", FAKE_FAIL="1"), self.assertRaisesRegex(RuntimeError, "fake slicer failure"):
                     server.apply_settings(str(d / "a.3mf"), {"wall_loops": 4})
 

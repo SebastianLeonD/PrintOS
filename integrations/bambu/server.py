@@ -14,7 +14,7 @@ from zipfile import ZipFile
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).resolve().parents[2])]
 from mcp.server.fastmcp import FastMCP
 
-from core.slicer import STUDIO, preset
+from core.slicer import STUDIO, list_changes, preset
 from lan import status
 
 mcp = FastMCP("Bambu Project Tools")
@@ -67,7 +67,11 @@ def apply_settings(path: str, changes: dict[str, str | int | float | bool]) -> d
     project = project_path(path)
     if not changes:
         raise ValueError("Provide at least one setting to change.")
-    args = overrides(inspect_project(str(project))["settings"], changes)
+    settings = inspect_project(str(project))["settings"]
+    args = overrides(settings, changes)
+    # Process, each filament, printer: the changes Bambu Studio's window keeps when it opens the file.
+    listed = list(settings.get("different_settings_to_system") or [""] * (len(settings.get("filament_settings_id", [""])) + 2))
+    listed[0] = ";".join(dict.fromkeys([*filter(None, listed[0].split(";")), *changes]))
     if not STUDIO.is_file():
         raise RuntimeError(f"Bambu Studio is missing at {STUDIO}.")
     output = project.with_name(f"{project.stem}-updated.3mf")
@@ -79,6 +83,7 @@ def apply_settings(path: str, changes: dict[str, str | int | float | bool]) -> d
         if result.returncode or not generated.is_file():
             raise RuntimeError((result.stderr + "\n" + result.stdout)[-5000:].strip()
                                or f"Bambu Studio did not export a project (exit {result.returncode}).")
+        list_changes(generated, listed)
         applied = inspect_project(str(generated))["settings"]
         with ZipFile(generated) as archive:
             if not any(re.fullmatch(r"Metadata/plate_\d+\.gcode", name) for name in archive.namelist()):

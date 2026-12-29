@@ -8,4 +8,5 @@ description: Choose pose, supports and settings, then slice, check and hand over
 4. If every pose needs support in a bad place, consider splitting the part or changing the shape.
 5. `slice --why "..."`, then open the preview picture. Is it the right object, the right way up?
 6. `ready PROJECT "FOLDER/NAME.3mf"`. Follow the owner's own rules for names and order.
-7. A failed print: record it with `note --result`, look it up in `knowledge/failures.md`, change one thing, slice again.
+7. Before a print is sent from the Bambu Studio window, its own slice must show the same grams and minutes as `status`. If not, the window changed the settings: do not send it.
+8. A failed print: record it with `note --result`, look it up in `knowledge/failures.md`, change one thing, slice again.
