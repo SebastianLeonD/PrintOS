@@ -224,6 +224,11 @@ class File(unittest.TestCase):
             write(Path(d) / "a.3mf", {}, gcode=code)
             self.assertEqual(check(Path(d) / "a.3mf", {}, 1)[1]["steep_mm"], 7.2)
 
+    def test_five_millimetres_of_leaning_pass_and_no_more(self):
+        for step, passes in ((0.98, True), (1.02, False)):  # five steps: 4.9 and 5.1 mm
+            code = "M83\n" + "".join(f"; Z_HEIGHT: {0.2 * (n + 1):.1f}\n; FEATURE: Outer wall\nG1 X0 Y{n * step:.2f}\nG1 X40 Y{n * step:.2f} E1\n" for n in range(6))
+            self.assertEqual("leans out" not in " ".join(self.verdict(gcode=code)), passes, step)
+
     def test_brims_and_supports_do_not_stand_in_for_the_part(self):
         for kind in ("Brim", "Support", "Support interface", "Support transition", "Skirt", "Prime tower"):
             with self.subTest(kind):
