@@ -3,6 +3,7 @@ import base64
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -13,7 +14,7 @@ from app import __main__ as server, parts, pictures
 from core import __main__ as printos
 import test_app
 
-SWIFT = shutil.which("swiftc")
+SWIFT = sys.platform == "darwin" and shutil.which("swiftc")  # Linux can have Swift too, but no Safari
 CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 
