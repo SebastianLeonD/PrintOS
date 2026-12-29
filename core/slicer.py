@@ -55,9 +55,9 @@ def run(folder, models, presets):
     for kind, values in presets.items():
         files[kind] = folder / f"{kind}.json"
         files[kind].write_text(json.dumps(values), encoding="utf8")
-    command = [STUDIO, "--load-settings", f"{files['machine']};{files['process']}",
-               "--load-filaments", files["filament"], "--arrange", "1", "--slice", "0",
-               "--outputdir", folder, "--export-3mf", "slice.3mf", *models]
+    # Names, not full paths: Bambu Studio splits this list at every semicolon.
+    command = [STUDIO, "--load-settings", "machine.json;process.json", "--load-filaments", "filament.json", "--arrange", "1", "--slice", "0",
+               "--outputdir", folder, "--export-3mf", "slice.3mf", *(m.name for m in models)]
     log = folder / "studio.log"
     with log.open("wb") as out:
         code = subprocess.run(list(map(str, command)), cwd=folder, stdout=out,

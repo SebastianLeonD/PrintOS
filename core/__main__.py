@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -22,6 +23,37 @@ POSES = [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (180, 0, 0), (0, 90, 0), (0, -90, 0
 
 def read(path):
     return json.loads(path.read_text(encoding="utf8"))
+
+
+def load(project):
+    """Read project.json and refuse anything that is not what the rest of the program expects."""
+    config = read(project / "project.json")
+    if not isinstance(config, dict):
+        raise ValueError("project.json must hold named values. Compare it with one made by new")
+
+    def texts(value):
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+    def numbers(value):
+        return isinstance(value, list) and len(value) == 3 and all(type(v) in (int, float) and abs(v) <= 360 for v in value)
+    for key, good, wanted in (
+            ("request", lambda v: isinstance(v, str), "text"),
+            ("profile", lambda v: isinstance(v, str) and re.fullmatch(r"[\w-]+", v), "the name of a file in profiles/"),
+            ("profile_changes", lambda v: isinstance(v, dict) and texts([*v.values()]), 'named texts, such as {"colour": "#000000"}'),
+            ("build", texts, 'a list of texts, such as ["python3", "make.py"]'),
+            ("models", texts, 'a list of file names, such as ["clip.stl"]'),
+            ("rotate", numbers, "three angles in degrees, such as [90, 0, 0]"),
+            ("settings", lambda v: isinstance(v, dict), "named values")):
+        if key not in config or not good(config[key]):
+            raise ValueError(f"{key} in project.json must be {wanted}")
+    kinds = {"wall_loops": r"\d+", "sparse_infill_density": r"\d+(\.\d+)?%", "enable_support": r"[01]"}
+    examples = {"wall_loops": "a whole number", "sparse_infill_density": 'a percentage, such as "15%"', "enable_support": "true or false"}
+    for key, value in config["settings"].items():
+        if value is None and key in DECIDE:
+            continue  # not decided yet, which slice refuses with its own words
+        if not isinstance(value, (str, int, float)) or not re.fullmatch(kinds.get(key, r"(?s).*\S.*"), slicer.text(value)):
+            raise ValueError(f"{key} under settings must be {examples.get(key, 'one text or number')}")
+    return config
 
 
 def save(path, data):
@@ -152,7 +184,7 @@ def slice_run(project, config, why):
             path.unlink()
         run["problems"], run["facts"] = check(plate, want, len(placed))
         run["sha256"] = digest(plate)
-        if snapshot(project, read(project / "project.json")) != before:
+        if snapshot(project, load(project)) != before:
             raise ValueError("Inputs changed while slicing. Slice again")
         run["state"] = "done"
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
@@ -259,7 +291,7 @@ def ready(project, config, target, reason):
             raise ValueError("Blocked:\n" + "\n".join(problems) + "\nFix it, or ask the owner and pass --override with their reason")
         if not owner_accepts(problems, reason):
             raise ValueError("Still blocked: the owner did not accept it")
-        if status(project, read(project / "project.json")) != (folder, [], problems):
+        if status(project, load(project)) != (folder, [], problems):
             raise ValueError("Something changed while the owner was deciding. Run status and ask again")
         log(project, kind="override", run=folder.name, text=f"{reason} | " + "; ".join(problems))
     copy = target.with_name(f".{target.name}.new")
@@ -355,7 +387,7 @@ def main(argv=None):
         save(project / "project.json", dict(request=args.request, profile="a1", profile_changes={}, build=[], models=[],
                                             rotate=[0, 0, 0], settings=dict.fromkeys(DECIDE)))
         print(f"Created {project}. Put the design in inputs/ and fill in project.json. See skills/design/SKILL.md")
-    config = read(project / "project.json")
+    config = load(project)
     if args.command == "orient":
         return orient(project, config, [tuple(map(float, p.split(","))) for p in args.pose])
     try:
@@ -392,3 +424,5 @@ if __name__ == "__main__":
         main()
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         raise SystemExit(f"Missing {exc} in a project file" if isinstance(exc, KeyError) else str(exc))
+    except (TypeError, AttributeError) as exc:
+        raise SystemExit(f"log.json or run.json in the project is damaged ({exc}). Restore it, or slice again")

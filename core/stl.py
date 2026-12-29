@@ -11,7 +11,7 @@ def read(path):
     else:
         number = rb"\s+([-+.\deE]+)"
         points = [tuple(map(float, m)) for m in re.findall(rb"vertex" + number * 3, data)]
-    if not points or len(points) % 3:
+    if not points or len(points) % 3 or not all(math.isfinite(v) for p in points for v in p):
         raise ValueError(f"{path.name} is not a readable STL")
     return points
 

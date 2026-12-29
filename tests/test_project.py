@@ -89,6 +89,36 @@ class Project(unittest.TestCase):
                 self.config(settings=settings | {"enable_support": False})
                 self.run_("slice", "--why", "false is a decision")
 
+    def test_mistakes_in_project_json_are_explained(self):
+        self.start()
+        self.run_("slice", "--why", "x")
+        path = self.p / "project.json"
+        good = path.read_text()
+        wrong = {"models": (None, [1], "clip.stl"), "rotate": (None, "abc", [1], ["a", 0, 0], [True, 0, 0]), "build": (5, [None], "make"),
+                 "profile_changes": (None, [], {"colour": 1}), "settings": (None, []), "profile": (None, "../a1", 1), "request": (None,)}
+        for key, values in wrong.items():
+            for value in values:
+                path.write_text(json.dumps(json.loads(good) | {key: value}))
+                for command in (["slice", "--why", "x"], ["ready", self.target], ["status"], ["orient"]):
+                    self.assertIn(f"{key} in project.json must be", self.run_(*command, ok=False))
+        for key, values in {"wall_loops": ("", "abc", -1, 2.5, {}), "sparse_infill_density": ("", 15, "15", "-5%"),
+                            "enable_support": ("", "yes", 2), "brim_width": (None, "", " ", [1])}.items():
+            for value in values:
+                path.write_text(good)
+                self.config(settings=json.loads(good)["settings"] | {key: value})
+                self.assertIn(f"{key} under settings must be", self.run_("slice", "--why", "x", ok=False))
+        for text in ("[]", "null", "3", "{", "", "{}"):
+            path.write_text(text)
+            self.run_("status", ok=False)
+        path.write_text(good)
+        self.run_("status")
+
+    def test_awkward_folder_names(self):
+        self.p = self.root / "it's a; \"clip\" é"
+        self.start()
+        self.run_("slice", "--why", "x")
+        self.run_("ready", self.target)
+
     def test_settings_the_slicer_ignored_block_the_print(self):
         self.start()
         said = self.run_("slice", "--why", "x", ok=False, FAKE_SETTINGS='{"wall_loops": "2"}')
@@ -203,7 +233,7 @@ class Project(unittest.TestCase):
         (self.p / "inputs/new.txt").write_text("x")
         self.run_("ready", self.target, ok=False)
         self.assertNotIn("**Checks passed**", self.page())
-        self.config(profile_changes={"layer_height": 0.2})
+        self.config(profile_changes={"layer_height": "0.2"})
         self.run_("note", "kept even with a mistake in project.json")
         self.assertIn("kept even with a mistake", self.page())
         self.assertIn("layer_height", self.page())
@@ -268,7 +298,7 @@ class Project(unittest.TestCase):
         for models in ([], ["../../../outside.stl"], ["../../../../outside.stl"], ["clip.step"], ["gone.stl"]):
             self.config(models=models)
             self.run_("slice", "--why", "x", ok=False)
-        self.config(models=["clip.stl"], profile_changes={"nozle": 1})
+        self.config(models=["clip.stl"], profile_changes={"nozle": "1"})
         self.assertIn("nozle", self.run_("slice", "--why", "x", ok=False))
         self.config(profile_changes={}, settings={"wall_loops": 1, "sparse_infill_density": "5%", "enable_support": 0, "bed": 9})
         self.assertIn("filament_bed", self.run_("slice", "--why", "x", ok=False))
@@ -319,7 +349,8 @@ class Stl(unittest.TestCase):
             self.assertEqual(stl.read(path), TRIANGLE)
             path.write_text("solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1.0e1 0 0\nvertex 0 20 30\nendloop\nendfacet")
             self.assertEqual(stl.read(path), TRIANGLE)
-            for junk in (b"", b"not a model", path.read_bytes()[:-60]):
+            broken = struct.pack("<12fH", 0, 0, 0, float("nan"), *[0] * 9)
+            for junk in (b"", b"not a model", bytes(80) + struct.pack("<I", 1) + broken, path.read_bytes()[:-60]):
                 path.write_bytes(junk)
                 with self.assertRaises(ValueError):
                     stl.read(path)

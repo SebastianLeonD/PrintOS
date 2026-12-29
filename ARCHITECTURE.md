@@ -1,0 +1,27 @@
+# Architecture
+A Python command line tool with no dependencies, plus Markdown that any AI agent can read. There is no build step.
+
+## Folder map
+- `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
+- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models.
+- `profiles/`: printer, process, filament, plate and colour, by Bambu Studio preset name.
+- `knowledge/`: short notes with sources. `integrations/`: the MCP server and other projects.
+
+## A project (kept outside this repository)
+- `project.json`: request, build command, models, settings, rotation. `inputs/`: design source.
+- `runs/run-0001/`: `source/` as it was, `run.json`, `slice.3mf`, `preview.png`, logs. The highest number is the current one.
+- `log.json`: notes, results, handovers, overrides. `replaced/`: files that `ready` replaced. `PROJECT.md`: generated from all of these.
+
+## Why it is like this
+- **Instructions are short and checks are code.** Agents skip long instructions. They cannot skip `ready`.
+- **Required settings are read back from the sliced file.** Bambu Studio ignores names it does not know, without saying so.
+- **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
+- **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices, not measurements.
+- **CAD and strength simulation are left to other projects.** See `integrations/README.md`.
+
+## Known limits
+- An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.
+- A part the slicer lists but prints nothing for is not noticed unless it is the only part. Look at the preview.
+- Lengths are measured in steps of 0.4 mm, so a line within that of a limit can fall either way.
+- One plate and one filament per project. STL only.
+- The tests use a stand-in for Bambu Studio, so try a real slice after changing `core/slicer.py` or `core/check.py`.
