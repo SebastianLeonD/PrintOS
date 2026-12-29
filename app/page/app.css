@@ -113,3 +113,16 @@ dd{margin:0;font-weight:600}
   #say{margin:8px 10px calc(10px + env(safe-area-inset-bottom))}
 }
 @media(prefers-reduced-motion:reduce){#sheet{transition:none}}
+.size{display:grid;grid-template-columns:minmax(0,1fr) 84px 32px;gap:0 8px;align-items:center;padding:7px 0}
+.size label{font-weight:600}
+.size>div:first-child label,.size>div:first-child span{display:block}
+.size .quiet{font-size:14px;line-height:1.35}
+.size>input{width:100%;min-height:44px;padding:0 10px;border:1px solid var(--soft);border-radius:8px;background:#fff;text-align:right;font:700 19px/1 var(--drawn)}
+.unit{white-space:nowrap}
+.ties{grid-column:1/-1}
+.ties label{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:500}
+.ties input{width:20px;height:20px;flex:none;accent-color:var(--ink)}
+.sizes details{border-top:1px solid var(--line);margin-top:8px}
+.sizes>.quiet{margin-top:10px}
+.differs{padding-left:20px;margin-top:6px}
+#folds .acts{margin-bottom:4px}

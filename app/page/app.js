@@ -1,4 +1,5 @@
 import { PLATE, View, box, points } from '/view.js';
+import * as byHand from '/sizes.js';
 
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text, ...more) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; e.append(...more); return e; }
@@ -148,11 +149,12 @@ const fold = (name, sum, ...inside) => { const d = el('details'); d.append(el('s
 const pairs = (rows) => { const d = el('dl'); for (const [a, b] of rows) if (b != null && b !== '') d.append(el('dt', '', a), el('dd', '', String(b))); return d; };
 const row = (title, text, act, cls = '') => { const b = button(`item ${cls}`, '', act); b.append(el('b', '', title), el('span', 'quiet', text)); return b; };
 const NEXT = { ready: 'Print it, then say how it came out.', checked: 'Passed. Get it ready, or put it away.', blocked: 'Something has to be fixed first.', empty: 'Say in its chat what is missing.', broken: 'Its records can\'t be read.' };
+const tools = { el, button, fold, oops, again: () => side(), ask: (body) => ask('/api/change', { name: open, seen: part().hand.seen, ...body }), load: () => load() };
 const TESTS = { strength: 'strength', motion: 'moving parts' };
 
 function side() {
   const s = $('#facts'), p = part(), was = new Set([...s.querySelectorAll('details[open]')].map((d) => d.dataset.name));
-  if (s.querySelector('textarea')?.value && s.dataset.of === open) return; // never wipe what is being typed
+  if ((s.querySelector('textarea')?.value || s.querySelector('[data-typed]')) && s.dataset.of === open) return; // never wipe what is being typed
   $('#head').replaceChildren(); s.replaceChildren(); s.dataset.of = open;
   if (!p) home($('#head'), s); else about($('#head'), s, p);
   for (const d of s.querySelectorAll('details')) if (was.has(d.dataset.name)) d.open = true;
@@ -177,10 +179,10 @@ function about(h, s, p) {
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
   if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
   if (p.state === 'checked' && !busy) a.append(button('main', 'Get it ready to print', () => send('Get this ready to print: hand it over to the folder I print from, numbered after what is there.')));
-  if (['blocked', 'checked'].includes(p.state)) { const b = button(p.state === 'blocked' ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
+  if (['blocked', 'checked'].includes(p.state)) { const b = button(p.state === 'blocked' && !p.hand?.undo ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
   if (!a.children.length) a.remove();
   if (!busy) {
-    if (p.job?.text && !p.why.length) s.append(el('p', 'why', p.job.text)); for (const w of p.why) s.append(el('p', 'why', w));
+    if (p.job?.text && !p.why.length) s.append(el('p', 'why', p.job.text)); s.append(...byHand.undo(p, tools)); if (!p.hand?.undo?.sizes.length) for (const w of p.why) s.append(el('p', 'why', w));
     if (p.result) s.append(el('p', 'said', p.result.text)); else if (p.older) s.append(el('p', 'quiet said', `An earlier version, ${date(p.older.date)}: ${p.older.text}`));
     if (p.state === 'empty' && p.log[0]) s.append(el('p', 'said', p.log[0].text));
     if (p.run && p.shape && p.shape !== p.run) s.append(el('p', 'quiet', `You still see version ${+p.shape.slice(4)}: version ${+p.run.slice(4)} stopped before it had a shape.`));
@@ -193,7 +195,7 @@ function about(h, s, p) {
     s.append(el('h2', '', 'Did you print it?'), q);
   }
   const f = el('div'); f.id = 'folds'; s.append(f);
-  f.append(fold('Asked for', '', el('p', '', p.ask)));
+  f.append(fold('Asked for', '', el('p', '', p.ask)), ...byHand.change(p, tools));
   if (p.sizes?.length || p.other?.length) {
     const t = el('table'); t.append(el('tr', '', null, el('th', '', 'mm'), el('th', '', 'Asked'), el('th', '', 'Measured')));
     for (const z of p.sizes) t.append(el('tr', '', null, el('td', '', z.more ? `${z.what} (${z.more})` : z.what), el('td', '', z.asked.toFixed(2)), el('td', '', z.got.toFixed(2))));
@@ -201,7 +203,7 @@ function about(h, s, p) {
   } else if (p.run) f.append(fold('Sizes', 'none written down', el('p', '', 'Nobody wrote down a size for this part, so none was compared with what you asked for.')));
   if (p.tests && p.run) f.append(fold('Tests', `${Object.values(p.tests).filter(Boolean).length} of 2 done`, pairs([['Strength', p.tests.strength || 'Never run on this version'], ['Moving parts', p.tests.motion || 'Never run on this version']])));
   if (p.minutes) f.append(fold('Print', `${length(p.minutes)}, ${p.grams} g`, pairs([['File', p.file], ['Supports', p.support ? `${p.support} g` : 'none'], ['Walls', p.settings.wall_loops], ['Infill', p.settings.sparse_infill_density], ['Bambu warns', p.warnings.join(' ')]])));
-  if (p.versions.length) f.append(fold('Versions', p.versions.length, ...p.versions.map((v) => el('p', '', `${+v.run.slice(4)}, ${date(v.date)}, ${v.state === 'done' ? v.problems ? 'problems found' : 'passed' : v.state}: ${v.why}`))));
+  if (p.versions.length) f.append(fold('Versions', p.versions.length, ...p.versions.map((v) => el('p', '', `${+v.run.slice(4)}, ${date(v.date)}, ${v.state === 'done' ? v.problems ? 'problems found' : 'passed' : v.state}: ${v.why}`, ...byHand.back(p, v, tools)))));
   if (p.log.length) f.append(fold('Notes', p.log.length, ...p.log.map((l) => el('p', '', `${date(l.date)}${l.run ? `, version ${+l.run.slice(4)}` : ''}: ${l.text}`))));
   if (p.state !== 'broken') s.append(el('div', 'acts', null, button('other', p.away ? 'Take out again' : 'Put away', () => act('/api/away', { name: p.name, away: !p.away }).then(() => go('')))));
 }

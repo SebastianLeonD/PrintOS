@@ -153,12 +153,20 @@ def write(name, kind, text, run=None):
     printos.report(project, printos.load(project))
 
 
-def slice_again(name, why, done):
+def slice_again(name, why, done, first=None):
+    """Slice in the background. `first` changes the design; it runs once no other slice can start, and if it refuses nothing is sliced."""
     project = folder_of(name)
     with guard:
         if (jobs.get(name) or {}).get("busy"):
             raise ValueError("This part is being sliced already")
+        before = jobs.get(name)
         jobs[name] = dict(busy=True, began=time.time(), text="")
+    if first:
+        try:
+            first()
+        except BaseException:
+            jobs[name] = before
+            raise
 
     def work():
         before = len(printos.runs(project))

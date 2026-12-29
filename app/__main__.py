@@ -20,14 +20,14 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import parts
+from app import parts, sizes
 from app.chat import Chat, kill
 from core import __main__ as printos
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
+         "/app.css": ("app.css", "text/css"), "/sizes.js": ("sizes.js", "text/javascript"), "/icon.png": ("icon.png", "image/png")}
 
 
 class App:
@@ -93,7 +93,7 @@ class App:
 
     def get(self, path, q):
         if path == "/api/parts":
-            return dict(parts=[parts.show(name) | dict(chat=self.doing(name)) for name in parts.names()], gaps=parts.gaps(),
+            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name)) for name in parts.names()], gaps=parts.gaps(),
                         phone=dict(can=bool(shutil.which("tailscale")), url=self.phone and f"https://{self.phone['host']}"))
         if path == "/api/busy":
             return dict(busy=self.busy())
@@ -125,6 +125,8 @@ class App:
             self.chat(name).forget()
         elif path == "/api/slice":
             parts.slice_again(name, text or "Sliced again from the app", self.changed)
+        elif path == "/api/change":
+            sizes.make(name, body, self.chat(name), self.changed)
         elif path == "/api/result":
             if not text:
                 raise ValueError("Say how it came out")
