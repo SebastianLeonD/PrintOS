@@ -171,7 +171,9 @@ class Project(unittest.TestCase):
         self.run_("slice", "--why", "good")
         self.run_("slice", "--why", "bad", ok=False, FAKE_FAIL="1")
         self.assertIn("fake slicer failure", self.run_("ready", self.target, ok=False))
-        self.assertIn("run-0002", self.page())
+        self.assertRegex(self.page(), r"run-0002 \S+ \S+ failed: bad\n- run-0001 \S+ \S+ passed: 10 min, 10.0 g. good")
+        self.run_("slice", "--why", "problem", ok=False, FAKE_GCODE=LOOSE)
+        self.assertRegex(self.page(), r"run-0003 \S+ \S+ problems found:")
         self.run_("slice", "--why", "recovered")
         self.run_("ready", self.target)
 

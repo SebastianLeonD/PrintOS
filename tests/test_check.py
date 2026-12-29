@@ -74,7 +74,7 @@ class Toolpath(unittest.TestCase):
         self.assertEqual(above(ring, base="; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\n" + ring)["floating"][0], 0)
         # The same curve is held by straight plastic drawn along it, so its points lie where they should.
         under = "G1 X45 Y60\n" + "".join(f"G1 X{50 - 5 * math.cos(a / 20)} Y{60 + 5 * math.sin(a / 20)} E1\n" for a in range(1, 32))
-        self.assertEqual(above(ring, base="; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\n" + under)["floating"][0], 0)
+        self.assertEqual(above(ring, base="; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\n" + under), dict.fromkeys(("loose", "bridge", "floating"), (0, 0, 0, 0, "")))
 
     def test_a_line_that_touches_nothing_is_floating(self):
         worst = above("G1 X30 Y30\nG1 X32 Y30 E1\n")
