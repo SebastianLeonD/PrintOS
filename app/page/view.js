@@ -111,7 +111,10 @@ export function View(canvas) {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); // each spot is darkened once
     for (const b of scene.bodies) if (see(b) > .02) go(load(b.points), b.at, 3, see(b) * (b.ghost ? .45 : 1) * grow);
     gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    const instead = out.instead?.({ cam: [cam.az, cam.el, k, W / H], look: [3.4 * cam.radius, 0, oy, 0], mid: cam.mid, w: canvas.width, h: canvas.height, load }); // print.js draws the open part itself
+    gl.useProgram(program);
     for (const b of scene.bodies) {
+      if (instead && b.cuts && b.show) continue;
       const alpha = see(b) * (b.ghost ? .5 : 1), m = load(b.points), cut = grow < 1 && b.cuts ? grow * scene.high : 1e6;
       if (alpha < .02) continue;
       if (alpha > .98) { go(m, b.at, 0, 1, cut); continue; }
@@ -162,5 +165,5 @@ export function View(canvas) {
   };
   new ResizeObserver(draw).observe(canvas);
   canvas.addEventListener('webglcontextlost', () => location.reload());
-  return Object.assign(out, { set, project, draw });
+  return Object.assign(out, { gl, set, project, draw });
 }

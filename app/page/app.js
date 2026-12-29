@@ -2,6 +2,7 @@ import { PLATE, View, box, points } from '/view.js';
 import * as byHand from '/sizes.js';
 import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
 export { $, ask, button, el, oops };
+const { Print } = await import('/print.js').catch(() => ({})); // an app that was started before this file existed does not serve it
 
 const $ = (s) => document.querySelector(s);
 function el(tag, cls, text, ...more) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; e.append(...more); return e; }
@@ -15,7 +16,7 @@ async function ask(path, body, signal) {
   try { r = await fetch(path, { signal, headers: { 'X-Key': sessionStorage.getItem('printos') || '' }, ...(body && { method: 'POST', body: JSON.stringify(body) }) }); }
   catch (e) { if (e.name === 'AbortError') throw e; throw Object.assign(Error('PrintOS does not answer. Is it open on the Mac? Trying again.'), { lost: true }); }
   if ($('#oops')?.dataset.lost) $('#oops').remove();
-  if (r.ok) return /^\/api\/(model|picture)\b/.test(path) ? r.arrayBuffer() : r.json();
+  if (r.ok) return /^\/api\/(model|picture|lines)\b/.test(path) ? r.arrayBuffer() : r.json();
   throw Object.assign(Error((await r.json().catch(() => ({}))).error || 'That did not work.'), { gone: r.status === 403 });
 }
 function oops(e) {
@@ -30,8 +31,11 @@ const WORD = { printed: 'Printed', ready: 'Ready to print', checked: 'Checks pas
 const date = (d) => { const t = new Date(d.replace(' ', 'T')); return isNaN(t) ? d : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }); };
 const length = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.round(m)} min`;
 const view = View($('#stage canvas'));
-let parts = [], gaps = [], reach = {}, open = '', plate = 0, away = false, drawing = 0;
+const print = view && Print ? Print(view, $('#key'), (name, run) => ask(`/api/lines?name=${encodeURIComponent(name)}&run=${run}`)) : { show() {}, at() {}, minutes: () => null };
+let parts = [], gaps = [], reach = {}, open = '', look = '', plate = 0, away = false, drawing = 0;
 const part = () => parts.find((p) => p.name === open);
+const number = (run) => +run.slice(4);
+const older = (p) => look && look !== p?.shape ? p?.versions.find((v) => v.run === look && v.models?.length) : null; // the earlier version that is being looked at
 
 // ---- the models
 const shapes = new Map();
@@ -105,9 +109,12 @@ async function stage() {
   const p = part(), shown = p?.away ? [p] : parts.filter((x) => !x.away);
   const wait = setTimeout(() => { if (turn === drawing) $('#wait').textContent = 'Fetching your parts'; }, 500);
   const items = await Promise.all(shown.map(async (x) => {
-    if (x.shape) try { return { p: x, ...await shape(x) }; } catch (e) { oops(e); }
+    const v = x === p && older(p);
+    if (x.shape) try { return { p: x, run: v ? v.run : x.shape, ...await shape(v ? { ...x, shape: v.run, models: v.models } : x) }; } catch (e) { oops(e); }
     return { p: x, bodies: [], size: [58, 30, 0] };
   }));
+  const before = older(p); let newest = null;
+  if (before) try { newest = { ...await shape(p), models: p.models, number: number(p.shape) }; } catch (e) { oops(e); }
   clearTimeout(wait);
   if (turn !== drawing) return;
   $('#wait').textContent = ''; $('#plates').replaceChildren(); tags.replaceChildren();
@@ -120,18 +127,19 @@ async function stage() {
   const spots = p ? [] : here.filter((o) => !o.bodies.length).map((o) => ({ id: `spot ${o.p.name}`, x: o.mid[0] - 27, y: o.mid[1] - 13, w: 54, h: 26, picture: paint(54, 26, (g) => { g.strokeStyle = '#2c2410'; g.lineWidth = .7; g.setLineDash([3, 2]); g.strokeRect(1, 1, 52, 24); }) }));
   const cm = [5, 10, 15, 20, 25].flatMap((n) => [[n * 10 - 5, -26], [-15, n * 10 - 4]].map(([x, y], i) => ({ id: `cm ${n} ${i}`, x, y, w: 10, h: 8, picture: paint(10, 8, (g) => { g.fillStyle = '#8fbcab'; g.font = `700 6px ${DRAWN}`; g.textAlign = 'center'; g.fillText(n, 5, 6); }) })));
   const high = one ? one.size[2] : 0;
-  view.growing = !!p?.job?.busy; if (view.of !== open) { view.of = open; view.cut = 1; $('#height input').value = 1000; }
+  view.growing = !!p?.job?.busy; if (view.of !== `${open} ${look}`) { view.of = `${open} ${look}`; view.cut = 1; print.at(1); $('#height input').value = 1000; }
   view.set({
     id: p ? `part ${p.name}` : `plate ${plate}`, high,
     mid: one ? [one.mid[0] + one.size[0] * .03, one.mid[1] - 2, high * .4] : [128, 120, 0], radius: one ? Math.max(18, Math.hypot(...one.size) / 2 * 1.32) : 174,
-    bodies: here.flatMap((o) => o.bodies.map((b, i) => ({ id: `${o.p.name}/${o.p.shape}/${i}`, points: b.points, at: [b.at[0] + o.mid[0], b.at[1] + o.mid[1], b.at[2]], ghost: !solid(o.p), cuts: o === one }))),
+    bodies: here.flatMap((o) => o.bodies.map((b, i) => ({ id: `${o.p.name}/${o.run}/${i}`, points: b.points, at: [b.at[0] + o.mid[0], b.at[1] + o.mid[1], b.at[2]], ghost: !solid(o.p), cuts: o === one }))),
     decals: [...cm, ...spots, ...names, ...(one?.bodies.length ? measure(one) : [])],
     onframe: (at) => { for (const n of names) {
       const c = [[n.x, n.y], [n.x + n.w, n.y], [n.x, n.y + n.h], [n.x + n.w, n.y + n.h]].map((q) => at([...q, 0])), xs = c.map((q) => q[0]), ys = c.map((q) => q[1]), [l, r, t, b] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
       n.b.style.cssText = `left:${(l + r) / 2}px;top:${(t + b) / 2}px;width:${r - l}px;height:${Math.max(28, b - t)}px`;
     } },
   });
-  $('#height').hidden = !one?.bodies.length || view.growing; tall(high);
+  $('#height').hidden = !one?.bodies.length || view.growing;
+  print.show(one?.bodies.length && !view.growing ? { name: p.name, run: one.run, number: number(one.run), lines: p.versions.find((v) => v.run === one.run)?.lines, bodies: one.bodies, models: before ? before.models : p.models, mid: one.mid, high, newest, heard: () => tall(high) } : null); tall(high);
   if (p && !one?.bodies.length) $('#wait').textContent = 'Nothing drawn yet';
   $('#stage canvas').onclick = (e) => {
     if (open || view.cam.moved > 5) return;
@@ -144,7 +152,7 @@ async function stage() {
     if (best) go(best);
   };
 }
-function tall(high) { const s = $('#height input'), show = () => { $('#height output').textContent = `${(s.value / 1000 * high).toFixed(1)} mm`; }; s.oninput = () => { view.cut = +s.value / 1000; show(); view.draw(); }; show(); }
+function tall(high) { const s = $('#height input'), show = () => { const m = print.minutes(), t = m == null ? '' : `after ${length(m)}`, h = `${(s.value / 1000 * high).toFixed(1)} mm`; $('#height output').replaceChildren(h, el('small', '', t)); s.setAttribute('aria-valuetext', `${h} ${t}`); }; s.oninput = () => { view.cut = +s.value / 1000; print.at(view.cut); show(); view.draw(); }; show(); }
 
 // ---- the job sheet: what it is, what to do next, the facts, then the talk
 const fold = (name, sum, ...inside) => { const d = el('details'); d.append(el('summary', '', name, el('span', '', sum)), el('div', '', null, ...inside)); d.dataset.name = name; return d; };
@@ -154,11 +162,23 @@ const NEXT = { ready: 'Print it, then say how it came out.', checked: 'Passed. G
 const tools = { el, button, fold, oops, again: () => side(), ask: (body) => ask('/api/change', { name: open, seen: part().hand.seen, ...body }), load: () => load() };
 const TESTS = { strength: 'strength', motion: 'moving parts' };
 
+function versionRow(p, v) { // one version in the fold. What can be done with it goes under its line
+  const about = `${v.state === 'done' ? v.problems ? 'Problems found' : 'Passed' : `${v.state[0].toUpperCase()}${v.state.slice(1)}`}: ${v.why}`, title = `Version ${number(v.run)}, ${date(v.date)}`;
+  if (!v.models?.length) return el('div', 'version', null, el('div', 'item', null, el('b', '', title), el('span', 'quiet', `${about}${v.models ? '. It has no shape' : ''}`)));
+  const b = row(title, about, () => see(v.run)); b.setAttribute('aria-pressed', v.run === (older(p)?.run || p.shape));
+  return el('div', 'version', null, b, ...byHand.back(p, v, tools));
+}
+function see(run) {
+  if ($('#facts textarea')?.value || $('#facts [data-typed]')) return oops(Error('Keep or cancel what you are changing first.')); // side() would leave the old sheet standing
+  look = run; side(); stage();
+}
+
 function side() {
-  const s = $('#facts'), p = part(), was = new Set([...s.querySelectorAll('details[open]')].map((d) => d.dataset.name));
+  const s = $('#facts'), p = part(), v = older(p), was = new Set([...s.querySelectorAll('details[open]')].map((d) => d.dataset.name));
   if ((s.querySelector('textarea')?.value || s.querySelector('[data-typed]')) && s.dataset.of === open) return; // never wipe what is being typed
   $('#head').replaceChildren(); s.replaceChildren(); s.dataset.of = open;
-  if (!p) home($('#head'), s); else about($('#head'), s, p);
+  $('#say').hidden = !!v; // what is written there is about the newest version
+  if (!p) home($('#head'), s); else if (v) past($('#head'), s, p, v); else about($('#head'), s, p);
   for (const d of s.querySelectorAll('details')) if (was.has(d.dataset.name)) d.open = true;
   room();
 }
@@ -176,6 +196,12 @@ function home(h, s) {
     ...(reach.url ? [el('p', '', null, el('b', '', reach.url))] : []), el('div', 'acts', null, button('other', reach.url ? 'Turn off' : 'Turn on', () => act('/api/phone', { on: !reach.url })))));
   if (gaps.length) f.append(fold('What your printer does', 'measured', ...gaps.map((g) => el('p', '', g))));
 }
+function past(h, s, p, v) { // nothing here can act on the newest version
+  h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', 'verdict', `You are looking at version ${number(v.run)} of ${number(p.versions[0].run)}`),
+    el('div', 'acts', null, button('main', `Back to version ${number(p.shape)}${p.shape === p.versions[0].run ? ', the newest' : ''}`, () => see(''))));
+  const f = el('div'); f.id = 'folds'; s.append(f); f.append(versions(p)); f.firstChild.open = true;
+}
+const versions = (p) => fold('Versions', p.versions.length, ...p.versions.map((v) => versionRow(p, v)));
 function about(h, s, p) {
   const busy = p.job?.busy, a = el('div', 'acts'), job = (cls, name, text) => { const b = button(cls, name, () => { b.disabled = true; send(text); }); b.disabled = busy || !!p.chat; return b; };
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
@@ -207,7 +233,7 @@ function about(h, s, p) {
   } else if (p.run) f.append(fold('Sizes', 'none written down', el('p', '', 'Nobody wrote down a size for this part, so none was compared with what you asked for.')));
   if (p.tests && p.run) f.append(fold('Tests', `${Object.values(p.tests).filter(Boolean).length} of 2 done`, pairs([['Strength', p.tests.strength || 'Never run on this version'], ['Moving parts', p.tests.motion || 'Never run on this version']])));
   if (p.minutes) f.append(fold('Print', `${length(p.minutes)}, ${p.grams} g`, pairs([['File', p.file], ['Supports', p.support ? `${p.support} g` : 'none'], ['Walls', p.settings.wall_loops], ['Infill', p.settings.sparse_infill_density], ['Bambu warns', p.warnings.join(' ')]])));
-  if (p.versions.length) f.append(fold('Versions', p.versions.length, ...p.versions.map((v) => el('p', '', `${+v.run.slice(4)}, ${date(v.date)}, ${v.state === 'done' ? v.problems ? 'problems found' : 'passed' : v.state}: ${v.why}`, ...byHand.back(p, v, tools)))));
+  if (p.versions.length) f.append(versions(p));
   if (p.log.length) f.append(fold('Notes', p.log.length, ...p.log.map((l) => el('p', '', `${date(l.date)}${l.run ? `, version ${+l.run.slice(4)}` : ''}: ${l.text}`))));
   if (p.state !== 'broken') s.append(el('div', 'acts', null, button('other', p.away ? 'Take out again' : 'Put away', () => act('/api/away', { name: p.name, away: !p.away }).then(() => go('')))));
 }
@@ -331,7 +357,7 @@ async function load() {
   side(); await stage();
 }
 function go(name, back) {
-  drafts[open] = typing.value; open = name; typing.value = drafts[open] || ''; grow(); tray.show(open);
+  drafts[open] = typing.value; open = name; look = ''; typing.value = drafts[open] || ''; grow(); tray.show(open);
   typing.placeholder = name ? 'Ask, or say what to change' : 'Describe something to make';
   if (!back) history.pushState({ name }, '');
   side(); load(); listen();

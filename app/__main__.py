@@ -20,14 +20,14 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import parts, pictures, sizes
+from app import lines, parts, pictures, sizes
 from app.chat import Chat, kill
 from core import __main__ as printos
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/chat.js": ("chat.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/chat.js": ("chat.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
          "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
@@ -176,12 +176,13 @@ def handler(app):
         def log_message(self, *_):
             pass
 
-        def reply(self, code, body, kind="application/json"):
+        def reply(self, code, body, kind="application/json", packed=False):
             body = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             for name, value in (("Content-Type", kind + ("; charset=utf-8" if "text" in kind else "")), ("Content-Length", len(body)), ("Cache-Control", "no-store"),
                                 ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                                ("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
+                                ("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+                                *([("Content-Encoding", "gzip")] if packed else [])):
                 self.send_header(name, str(value))
             self.end_headers()
             self.wfile.write(body)
@@ -204,6 +205,8 @@ def handler(app):
                     if q.get("id") not in app.chat(q.get("name", "")).pictures():
                         raise LookupError
                     return self.reply(200, pictures.read(q["id"]), "image/png" if q["id"].endswith("png") else "image/jpeg")
+                if body is None and url.path == "/api/lines":
+                    return self.reply(200, lines.packed(q.get("name", ""), q.get("run", "")), "application/octet-stream", packed=True)
                 self.reply(200, app.get(url.path, q) if body is None else app.post(url.path, body))
             except ConnectionError:
                 self.close_connection = True  # the page has gone

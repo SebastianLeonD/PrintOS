@@ -63,6 +63,10 @@ class Opened(test_app.Served):
         self.assertIn('alt="Picture 1 of 1 you sent: See &lt;b&gt;this&lt;/b&gt;" src="blob:', page)
         self.assertEqual((page.count("<summary>Looked at 2 things</summary>"), page.count("<summary>Look at a.py</summary>")), (1, 3))
 
+    def test_an_app_from_before_the_printed_lines_still_shows_the_page(self):
+        with mock.patch.object(server, "FILES", {k: v for k, v in server.FILES.items() if k != "/print.js"}):
+            self.assertIn("1 part needs you", self.dom(self.app.key))
+
     def test_without_the_key_it_shows_nothing(self):
         page = self.dom("x" * 43)
         self.assertIn("Open PrintOS again", page)
