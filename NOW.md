@@ -16,7 +16,8 @@ Start a print, install software, publish private designs, copy in code whose lic
 Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
-1. Learn from real prints: compare each `note --result` with what the checks said and correct the limits.
-2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
-3. Break a few printed test bars to replace the guessed layer strength.
-4. Lighter shapes, then image to CAD.
+1. Measure the printer: a test print of gaps and of fingers that snap has been designed and waits for printing. Put its answers in `core/strength.py` and `knowledge/fits.md`, marked as one printer.
+2. State what the owner asked for as sizes that `slice` measures on the finished model, so a wrong design is caught too.
+3. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
+4. Lighter shapes from strength results.
+5. Rebuild a part from photos and a few measurements.

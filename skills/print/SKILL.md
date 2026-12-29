@@ -2,7 +2,7 @@
 name: print
 description: Choose pose, supports and settings, then slice, check and hand over a print. Also use when a print failed.
 ---
-1. Fill in `settings` in `project.json`. These three must be decided, never guessed silently: `wall_loops`, `sparse_infill_density`, `enable_support`. Light objects do well near 2 walls and 15%. See `knowledge/strength.md` for parts that carry load. Any other Bambu Studio setting name works too.
+1. Fill in `settings` in `project.json`. These three must be decided, never guessed silently: `wall_loops`, `sparse_infill_density`, `enable_support`. Light objects do well near 2 walls and 15%. See `knowledge/strength.md` for parts that carry load. Any other Bambu Studio setting name works too. At 100% infill also set `sparse_infill_pattern` to `zig-zag`, because grid is refused.
 2. Different filament, colour, plate or layer height: put `filament`, `colour`, `plate` or `process` in `profile_changes`, using Bambu Studio's exact preset names.
 3. Run `orient`. Drop poses where the load pulls layers apart, then prefer no supports. If a faster pose needs more cleanup, give the owner both numbers and let them choose. Put the choice in `rotate`.
 4. If every pose needs support in a bad place, consider splitting the part or changing the shape.
