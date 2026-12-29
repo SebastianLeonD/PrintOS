@@ -1,7 +1,8 @@
 # Materials (A1, 0.4 mm)
 Use when: choosing filament or checking whether the A1 can print it.
 
-## A1 limits
+## A1 limits: maximum print size and temperatures
+- Largest print: 256 x 256 x 256 mm (Bambu Studio's A1 profile); leave room for a brim
 - Nozzle max 300 C, bed max 100 C; room 10 to 30 C, humidity under 85% [BFAQ]
 - Open frame; Bambu advises against enclosing it [BFAQ]
 - Fine: PLA, PETG, TPU. Not recommended: ABS, ASA, PC, PA, PET-CF and similar (warping, weak layers) [BFAQ]

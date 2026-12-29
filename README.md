@@ -40,7 +40,7 @@ python3 -m core orient ../Projects/clip
 python3 -m core slice ../Projects/clip --why "first version"
 python3 -m core ready ../Projects/clip ~/Desktop/clip.3mf
 python3 -m core note ../Projects/clip "holds well, a bit tight" --result
-python3 -m core search clearance
+python3 -m core search "what gap for a sliding joint"
 ```
 `orient` slices the part in each pose and compares them. For an upside-down L shape:
 

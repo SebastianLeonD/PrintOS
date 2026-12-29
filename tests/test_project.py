@@ -331,6 +331,44 @@ class Search(unittest.TestCase):
         with self.assertRaises(ValueError):
             printos.main(["search", "zzzz"])
 
+    def ask(self, question):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            printos.main(["search", *question.split()])
+        return out.getvalue()
+
+    def test_whole_questions_find_the_right_note(self):
+        for question, note in {
+                "what gap for a sliding joint": "joints.md [joints: Dovetail", "why does my print warp?": "failures.md",
+                "how thick should walls be": "strength.md [strength: Walls", "magnet hole size": "fits.md [fits: Magnets",
+                "how far can it bridge without support": "orientation.md [orientation: Bridges",
+                "stringy hairs between parts": "failures.md", "maximum size the printer can make": "materials.md [materials: A1", "outdoor plant pot material": "materials.md"}.items():
+            self.assertIn(note, self.ask(question), question)
+        self.assertIn("256 x 256 x 256", self.ask("maximum size the printer can make"))
+        self.assertIn("No note mentions: plant, pot", self.ask("outdoor plant pot material"))
+
+    def test_long_notes_show_the_best_line_first(self):
+        self.assertTrue(self.ask("elephant foot").split("failures.md")[1].splitlines()[1].startswith("  - Elephant foot"))
+
+    def test_the_map_adds_linked_notes_and_is_not_needed(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(printos, "ROOT", Path(folder) / "PrintOS"):
+            root = Path(folder) / "PrintOS"
+            (root / "knowledge").mkdir(parents=True)
+            (root / "graphify-out").mkdir()
+            for name in ("joints", "fits", "strength"):
+                (root / f"knowledge/{name}.md").write_text(f"# About {name}\nx\n")
+            self.assertNotIn("Also linked", self.ask("fits"))
+            edges = [{"source": "j", "target": "f", "relation": "references"}, {"source": "f", "target": "gone", "relation": "references"},
+                     {"source": "f", "target": "s", "relation": "contains"}]
+            nodes = [{"id": i, "source_file": f"knowledge/{n}.md"} for i, n in
+                     (("j", "joints"), ("f", "fits"), ("s", "strength"), ("gone", "gone"))]
+            graph = root / "graphify-out/graph.json"
+            graph.write_text(json.dumps({"nodes": nodes, "links": edges}))
+            self.assertIn("Also linked: knowledge/joints.md\n", self.ask("fits"))
+            self.assertIn("Also linked: knowledge/fits.md\n", self.ask("joints"))
+            for broken in ("{", "[]", "{}"):
+                graph.write_text(broken)
+                self.assertNotIn("Also linked", self.ask("fits"))
+
 
 class Stl(unittest.TestCase):
     def test_turning(self):

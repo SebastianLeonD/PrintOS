@@ -1,6 +1,6 @@
 # Joints, fasteners and motion
 Use when: designing snap fits, dovetails, hinges, threads, inserts, magnets, axles or gears.
-Clearances and magnet holes: fits.md.
+Clearances and magnet holes: [fits.md](fits.md).
 ## Snap fit
 - 0.5 mm clearance for FDM (per side or total not stated); beam 1 mm+ thick at the root,
   hook overlap 1 mm+, width 5 mm+ [SNAP]
@@ -27,8 +27,8 @@ Clearances and magnet holes: fits.md.
 - Melt in about 90%, press the rest with a flat tool, hold until it sets [CNCK]
 
 ## Magnets, axles, gears
-- Magnet hole sizes: fits.md. Mark polarity before gluing.
-- Axle: metal rod beats a printed pin under 5 mm [FDM]. Running gap: fits.md, sliding.
+- Magnet hole sizes: [fits.md](fits.md). Mark polarity before gluing.
+- Axle: metal rod beats a printed pin under 5 mm [FDM]. Running gap: [fits.md](fits.md), sliding.
 - Print gears flat, axis vertical, so teeth are not split across layers [ORI]
 - Smallest module and backlash on a 0.4 mm nozzle: no source found, test it.
 

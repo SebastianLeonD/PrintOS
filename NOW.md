@@ -9,6 +9,8 @@ Start a print, install software, publish private designs, copy in code whose lic
 ## Easy to get wrong
 - Projects are private and live outside this folder.
 - `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `cad server start`.
+- `search` takes whole questions. When it misses, put the everyday word in the note, not in the code.
+- Graphify is optional and stays: it links notes, and grows useful as notes, parts and tools are added.
 - A strength answer depends mostly on where the study holds the part.
 - "Checks passed" says nothing about fit or strength.
 

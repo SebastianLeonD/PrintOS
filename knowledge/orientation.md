@@ -12,7 +12,7 @@ Compare sliced time and material before choosing.
   4 to 5 times weaker in general [ORI]; Bambu PLA Basic 39 MPa XY vs 35 MPa Z
   (ideal coupons: 100% infill, dried/annealed) [TDS]. Design for the weak figure; test loaded parts.
 - Tearing between layers: rotate so the load runs in XY, fillet the corner, add walls [ORI].
-  Print settings: see failures.md "weak layers".
+  Print settings: see [failures.md](failures.md) "weak layers".
 
 ## Overhang (angle measured from vertical)
 - Safe without support: 45 degrees [FDM]

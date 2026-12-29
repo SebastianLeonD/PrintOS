@@ -19,6 +19,10 @@ The server refuses to send the access code unless the printer's certificate is s
 |---|---|---|---|
 | [text-to-cad](https://github.com/earthtojake/text-to-cad) 0.11.30 | CAD, live view, strength simulation | MIT | The program is large. Its `cad` and `fea` skills are copied, see below |
 | [CadQuery](https://github.com/CadQuery/cadquery) | CAD scripts | Apache 2.0 | Fetched by `uv` when a design needs it |
+| [Graphify](https://github.com/Graphify-Labs/graphify) 0.9.120 | A map of how notes, skills and code connect | Apache 2.0 | A separate program; everything works without it |
+
+### Graphify
+`graphify update .` draws the map into `graphify-out/`, which stays on your computer. `graphify hook install` redraws it after every commit. `search` reads the map to name the notes linked to its best answer, so link notes to each other with normal Markdown links. When changing PrintOS, `graphify affected NAME` shows what uses a function.
 
 ### text-to-cad
     uv tool install cad==0.11.30

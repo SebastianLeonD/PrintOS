@@ -3,7 +3,10 @@ name: design
 description: Create or change a printable object. Use for any request to make, model, resize or modify a physical part.
 ---
 1. Write down what it must do, the sizes that matter in mm, where force pushes and what must stay clear. Ask only for sizes you cannot work out.
-2. For something common, look for an existing model first. Check that its license allows the use.
+2. Look online before designing, by the name of the object, never with the owner's photos or details:
+   - Existing designs. Show the owner the best one or two with link and license, and what you would change. Use one only if its license allows it.
+   - Real sizes of whatever it must fit: maker's drawing or datasheet first, then a standard, then someone's measurement. Put the source next to the value in the script. For a tight fit, also ask the owner to measure theirs.
+   If how it looks is a choice, show two or three simple versions as pictures and let the owner pick before finishing one.
 3. Write the design as a script in the project's `inputs/`, with every dimension a named value at the top. If the `cad` command is installed, follow the [cad skill](../cad/SKILL.md), run `cad server start`, export both STL and STEP, and give the owner the `view:` link so they can watch the part change. If anything must fit, export the STL finer, `export("clip.stl", tolerance=0.005, angle=3)`: the default leaves flat sides on holes that took 0.03 mm off each side of an 8 mm hole. Otherwise use CadQuery through `uv`. Installing anything needs the owner's yes.
 4. Make the script test itself. Assert the requested sizes, one valid solid per part, and that moving parts clear each other through the whole movement. A failed assert stops the print.
 5. In `project.json` set `build` to the command as a list, and `models` to the STL files it writes:

@@ -5,7 +5,7 @@ Format: symptom -> likely cause -> first fix.
 - Warping, corners lift -> dirty plate, shrink, drafts -> wash plate with dish soap, then bed +5 to 10 C, brim 8 to 10 mm [BWARP]
 - First layer not sticking -> grease, wrong plate type in slicer, nozzle too high -> wash, match plate type, run bed leveling [BWARP]
 - Elephant foot (flared base) -> soft first layer squashed -> Bambu Studio "Elephant foot compensation" [BELF]; 45 deg chamfer [FDM]
-- Stringing -> nozzle hot or wet filament -> dry filament; nozzle -5 to 10 C [PSTR]
+- Stringing, thin hairs between parts -> nozzle hot or wet filament -> dry filament; nozzle -5 to 10 C [PSTR]
 - Layer shift -> nozzle hit a warped part or blob, speed mode raised, loose belt/pulley -> stop warping, keep speed mode, check belts [BSHIFT][PSHIFT]
 - Spaghetti -> part came off the bed or collapsed -> fix adhesion (bed +5 to 10 C), add brim or support [PSPAG]
 - Gaps in top surface -> wrong flow or nozzle size, dirty extruder -> check nozzle setting and extruder, then flow calibration [BCOM]
@@ -17,7 +17,7 @@ Format: symptom -> likely cause -> first fix.
 - Holes too small -> normal FDM undersize -> XY hole compensation (half the diameter error) [BXY] or drill [FDM]
 - Rough underside on overhang -> past the angle limit -> rotate, chamfer or support [FDM]
 
-See also: fits.md, orientation.md.
+See also: [fits.md](fits.md), [orientation.md](orientation.md).
 
 ## Sources
 [FDM]: https://www.hubs.com/knowledge-base/how-design-parts-fdm-3d-printing/

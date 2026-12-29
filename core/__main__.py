@@ -391,19 +391,69 @@ def test_strength(project, config, step, study, limits):
           "That is usually false and is left out, but look there in stress.png.")
 
 
+COMMON = set("""a about an and any are at be best but by can do does for from get have how i if in is it its make
+me my need of on or out part print printed should so than that the there thing this to too use way what when
+where which why will with would you""".split())
+
+
+def stem(word):
+    return re.sub(r"(?<=\w{3})(ing|est|er|ed|es|e|s|y)$", "", word)
+
+
+def sections(path):
+    """Yield (heading, lines) for each part of a note, without its source list."""
+    title = heading = path.parent.name if path.name in ("SKILL.md", "PROJECT.md") else path.stem
+    lines = []
+    for line in [*path.read_text(encoding="utf8").splitlines(), "## end"]:
+        if re.match(r"#+ ", line):
+            if lines and heading != "Sources":
+                yield f"{title}: {heading}", lines
+            heading, lines = line.lstrip("# "), []
+        elif line.strip():
+            lines.append(line.strip())
+
+
+def linked(path):
+    """Notes that link to this one or that it links to, from Graphify's map if there is one."""
+    try:
+        graph = read(ROOT / "graphify-out/graph.json")
+        files = {node["id"]: node.get("source_file") for node in graph["nodes"]}
+        pairs = [(files.get(e["source"]), files.get(e["target"])) for e in graph["links"] if e["relation"] == "references"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    here = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else None
+    near = {b if a == here else a for a, b in pairs if here in (a, b)} - {here, None}
+    return sorted(n for n in near if re.fullmatch(r"knowledge/(?!README)\w+\.md|skills/\w+/SKILL\.md", n) and (ROOT / n).exists())
+
+
 def search(words):
-    places = [*(ROOT / "knowledge").glob("*.md"), *(ROOT / "skills").glob("*/SKILL.md"),
-              *(ROOT.parent / "Projects").glob("*/PROJECT.md")]
-    words = [w.casefold() for w in words]
-    found = False
-    for path in sorted(places):
-        lines = path.read_text(encoding="utf8").splitlines()
-        if all(w in "\n".join(lines).casefold() for w in words):
-            found = True
-            print(path)
-            print(*[f"  {line.strip()[:240]}" for line in lines if any(w in line.casefold() for w in words)][:6], sep="\n")
-    if not found:
-        raise ValueError("Nothing found. Try one simpler word")
+    # cad and fea are manuals for their own tools, and answer nothing about printing.
+    skills = [p for p in (ROOT / "skills").glob("*/SKILL.md") if p.parent.name not in ("cad", "fea")]
+    places = [*(ROOT / "knowledge").glob("*.md"), *skills, *(ROOT.parent / "Projects").glob("*/PROJECT.md")]
+    asked = re.findall(r"\w+", " ".join(words).casefold())
+    stems = list(dict.fromkeys(stem(w) for w in asked if w not in COMMON)) or [stem(w) for w in asked]
+    parts = [(path, heading, lines) for path in sorted(places) for heading, lines in sections(path)]
+
+    def has(text, word):
+        return re.search(rf"\b{re.escape(word)}", text.casefold())
+    hits = {w: [has(f"{heading} {' '.join(lines)}", w) for _, heading, lines in parts] for w in stems}
+    # A rare word says more than a common one, and a heading says more than a line.
+    worth = {w: math.log(1 + len(parts) / max(1, sum(map(bool, found)))) for w, found in hits.items()}
+    scores = [sum(worth[w] * (2 if has(parts[i][1], w) else 1) for w in stems if hits[w][i]) for i in range(len(parts))]
+    best = [i for i in sorted(range(len(parts)), key=lambda i: -scores[i]) if scores[i] > max(scores) / 2][:3]
+    if not best:
+        raise ValueError("Nothing found. Try other words, or search online and add what you learn to knowledge/")
+    for i in best:
+        path, heading, lines = parts[i]
+        if len(lines) > 8:
+            lines = sorted(lines, key=lambda line: -sum(worth[w] for w in stems if has(line, w)))[:6]
+        print(path, f"[{heading}]")
+        print(*[f"  {line[:300]}" for line in lines], sep="\n")
+    missing = [w for w in stems if not any(hits[w])]
+    if missing:
+        print("No note mentions:", ", ".join(missing))
+    if near := linked(parts[best[0]][0]):
+        print("Also linked:", ", ".join(near))
 
 
 def arguments(argv):
@@ -430,7 +480,7 @@ def arguments(argv):
     sub = add("note", "record a decision, or with --result how a print came out")
     sub.add_argument("text")
     sub.add_argument("--result", action="store_true")
-    add("search", "look in the knowledge notes and past projects", project=False).add_argument("words", nargs="+")
+    add("search", "answer a question from the notes, skills and past projects", project=False).add_argument("words", nargs="+")
     return parser.parse_args(argv)
 
 

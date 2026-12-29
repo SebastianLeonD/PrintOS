@@ -1,5 +1,5 @@
 # Knowledge
-Short notes with sources, for `python3 -m core search WORD`. A source link backs each number, and "test it" means nobody has.
+Short notes with sources, for `python3 -m core search QUESTION`. A source link backs each number, and "test it" means nobody has.
 
 [Fits](fits.md) · [Joints](joints.md) · [Orientation](orientation.md) · [Strength](strength.md) · [Materials](materials.md) · [Failures](failures.md)
 

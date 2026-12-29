@@ -12,11 +12,12 @@ Run commands here with Python 3.11 or newer: `python3 -m core --help`. Projects 
 | Asked for a review or a second opinion | [review](skills/review/SKILL.md), and change nothing |
 
 1. Continue a project by reading its PROJECT.md. Start one with `new`.
-2. Before choosing a gap, thickness, angle or material: `search WORD`. Do not trust memory for numbers.
+2. Before choosing a gap, thickness, angle or material: `search` the question in plain words. Do not trust memory for numbers.
 3. After every design or settings change: `slice --why "..."`. Never slice or copy print files by hand. Allow it several minutes: a design script can be slow.
 4. Hand a file over only with `ready`. If it is blocked, fix the cause or tell the owner. Never argue around a check.
 5. Record decisions with `note`, and how prints came out with `note --result`. PROJECT.md writes itself.
-6. Show the owner the preview picture and one or two plain sentences. Ask only about real tradeoffs, such as speed against removing supports.
-7. Never start, stop or send a print. Do not turn one answer into a lasting preference unless the owner says so.
+6. If you know a better way than the owner asked for, say so once, in a sentence or two with the reason. Then do what they decide.
+7. Show the owner the preview picture and one or two plain sentences. Ask only about real tradeoffs, such as speed against removing supports.
+8. Never start, stop or send a print. Do not turn one answer into a lasting preference unless the owner says so.
 
 Changing PrintOS itself: read [ARCHITECTURE.md](ARCHITECTURE.md), then run `python3 -m unittest discover -s tests`.
