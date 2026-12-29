@@ -33,7 +33,7 @@ cd PrintOS
 ```
 Open the folder in your AI agent and ask for something. It reads [AGENTS.md](AGENTS.md), and your projects go in a `Projects` folder beside this one, never inside it.
 
-There is also an app: every part in 3D on the plate, whether it can be printed, how it came out, and a chat with your own [Claude Code](https://claude.com/code) that asks before it changes anything. You can watch the real print lines grow layer by layer, see joints move and where a part would give way first, compare versions, change a size and go back, all without a command. It runs on your computer only.
+There is also an app: every part in 3D on the plate, whether it can be printed, how it came out, and a chat with your own [Claude Code](https://claude.com/code) that asks before it changes anything. You can watch the real print lines grow layer by layer, see joints move and where a part would give way first, push on it or heat it where you tap, compare versions, change a size and go back, all without a command. Drop in an STL or 3MF from elsewhere and it becomes a part too. It runs on your computer only.
 ```sh
 python3 -m app                       # in the browser
 tools/window.sh ~/Applications       # or build a Mac window for it, needs Apple's command line tools

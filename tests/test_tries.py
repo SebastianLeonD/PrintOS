@@ -5,6 +5,8 @@ import json
 import math
 import shutil
 import subprocess
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -79,6 +81,22 @@ class ByHand(unittest.TestCase):
                 push.solve(body, held, spot, (31, 14), (31, 28))
 
 
+class Hangs(unittest.TestCase):
+    def test_what_takes_too_long_is_stopped_with_all_it_started(self):
+        with tempfile.TemporaryDirectory() as d:
+            began = time.monotonic()
+            with self.assertRaisesRegex(ValueError, "too long"):
+                push.run(["sh", "-c", "(sleep 3; touch late) & sleep 30"], d, 1)
+            self.assertLess(time.monotonic() - began, 2.5)
+            time.sleep(3)
+            self.assertEqual(list(Path(d).iterdir()), [])
+
+    def test_a_part_that_cannot_be_prepared_says_so(self):
+        body = block(10, 10, 10)
+        with mock.patch.object(push, "tools", lambda: (["false"], ["false"])), self.assertRaisesRegex(ValueError, "could not be prepared"):
+            push.solve(body, [0], None, None, None)
+
+
 class Asked(test_app.Served):
     ask = test_app.Page.ask
 
@@ -130,6 +148,19 @@ class Asked(test_app.Served):
         run = self.one / "runs/run-0001/run.json"
         printos.save(run, printos.read(run) | dict(facts={}))
         self.assertIn("never sliced", self.trying(400)["error"])
+
+    def test_two_at_once_wait_for_each_other_and_say_so(self):
+        with mock.patch.object(tries, "busy", mock.Mock(acquire=lambda timeout: False)):
+            self.assertIn("still running", self.trying(400)["error"])
+        self.assertEqual(self.solved, [])
+
+    def test_the_buttons_are_only_there_when_it_can_work(self):
+        with mock.patch.object(push, "tools", lambda: ([], [])):
+            self.assertTrue(tries.can("one"))
+            with mock.patch.object(tries, "is_pla", lambda project: False):
+                self.assertFalse(tries.can("one"))
+        with mock.patch.object(push, "tools", mock.Mock(side_effect=ValueError("none"))):
+            self.assertFalse(tries.can("one"))
 
     def test_other_plastic_is_refused(self):
         with mock.patch.object(tries, "is_pla", lambda project: False):

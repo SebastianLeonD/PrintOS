@@ -7,6 +7,7 @@ The owner chose the idea of a plate with everything standing on it, true to scal
 - **White is printed, see-through is not yet.** The slider cuts the part at a height; the inside is orange. The 0.2 mm layers show when you come close.
 - **One job sheet:** verdict, next step, facts folded away, then the talk. On a phone it is pulled up over the plate, and the plate moves up to stay in sight.
 - **Ways of looking are one at a time:** the part, its real print lines, its movement, its weak spots, or an earlier version. The way back is always in the same words, "Back to ...". An earlier version shows no button that acts on the newest.
+- **Trying things on a part asks one thing at a time:** what holds it, where is it pushed, then the answer with one slider. The first words are the answer, as a range; what it can't know is in small print below. Striped is held. The part bends as it is dragged, drawn larger when it is too little to see, and that is said.
 - **Colours that mean something:** walls white, filling orange, top and bottom lilac, supports raspberry. Compared versions: grey is the same, orange only old, violet only new. Weak spots go from pale to dark, so they also read without colour vision.
 - **The next step is one press,** never a sentence to think up: Fix it, Slice again, Put it back, Second opinion, Test it.
 - **What Claude did in a row is one quiet line** that opens. A dashed message has not been sent yet.

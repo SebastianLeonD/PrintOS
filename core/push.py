@@ -6,6 +6,8 @@ Everything is linear, so one answer serves every weight and every temperature.
 """
 import json
 import math
+import os
+import signal
 import struct
 import subprocess
 import sys
@@ -46,13 +48,13 @@ def solve(body, held, spot, limits, kind):
         folder = Path(scratch)
         (folder / "body.stl").write_bytes(facing(body))
         (folder / "job.json").write_text(json.dumps(dict(held=sorted(set(held)), spot=spot)))
-        ran = subprocess.run([*netgen, "-P", "-B", Path(__file__).resolve(), folder], capture_output=True, text=True, timeout=150)
-        if ran.returncode or not (folder / "ccx.inp").is_file():
+        code, text = run([*netgen, "-P", "-B", Path(__file__).resolve(), folder], folder, 150)
+        if code or not (folder / "ccx.inp").is_file():
             said = (folder / "said").read_text() if (folder / "said").is_file() else ""
             raise ValueError(said or "This shape could not be prepared for the calculation. Its model may have gaps, or be very fine")
-        ran = subprocess.run([*ccx, "-i", "ccx"], cwd=folder, capture_output=True, text=True, timeout=300)
-        if ran.returncode or not (folder / "ccx.dat").is_file():
-            raise ValueError("The calculation did not finish: " + (ran.stdout + ran.stderr).strip()[-300:])
+        code, text = run([*ccx, "-i", "ccx"], folder, 300)
+        if code or not (folder / "ccx.dat").is_file():
+            raise ValueError("The calculation did not finish: " + text.strip()[-300:])
         if not spot:
             return heat(folder)
         ways = {}
@@ -65,6 +67,19 @@ def solve(body, held, spot, limits, kind):
         shared = {k: ways["push"][k] for k in ("points", "bends", "faces")}
         return dict(kind="push", newton=NEWTON, moves=math.hypot(*there), **shared,
                     ways={way: {k: v for k, v in found.items() if k not in shared} for way, found in ways.items()})
+
+
+def run(command, folder, seconds):
+    """In a group of its own: CalculiX is started by a script, and would run on if only that were stopped."""
+    with subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True) as process:
+        try:
+            text = process.communicate(timeout=seconds)[0]
+            return process.returncode, text
+        except BaseException as exc:
+            os.killpg(process.pid, signal.SIGKILL)
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise ValueError("This shape takes too long to calculate. A simpler model of it would work") from None
+            raise
 
 
 def facing(points):
