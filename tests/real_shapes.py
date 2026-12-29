@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import build123d as bd
+import numpy as np
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepTools import BRepTools
 
@@ -69,6 +70,24 @@ def torn():
     return mesh(lever())[3:]
 
 
+def prism():
+    """A triangle with a triangular hole through it."""
+    def slab(*corners):
+        return bd.extrude(bd.make_face(bd.Polyline(*corners, close=True)), 5)
+    return slab((0, 0), (20, 0), (0, 20)) - slab((4, 4), (12, 4), (4, 12))
+
+
+def plugged():
+    """The prism without its hole, though the corners of the hole are still in the mesh, one triangle across each mouth."""
+    points, inner = [], {(4, 4), (12, 4), (4, 12)}
+    threes = mesh(prism())
+    for i in range(0, len(threes), 3):
+        if not all((round(x, 3), round(y, 3)) in inner for x, y, _ in threes[i:i + 3]):
+            points += threes[i:i + 3]
+    top, bottom = ([(4, 4, z), (12, 4, z), (4, 12, z)] for z in (5, 0))
+    return points + top + bottom[::-1]
+
+
 pin, ball, ring = lambda r=4, h=30: bd.Cylinder(r, h), lambda r=6: bd.Sphere(r), lambda: bd.Torus(4, 1)
 CASES = {
     "as drawn": (lever(), [mesh(lever())]),
@@ -108,7 +127,13 @@ CASES = {
     "coarse gear": (gear(), [coarse(MOVED * gear())]),
     "large free form": (bd.scale(blob(), 3), [mesh(ASKEW * bd.scale(blob(), 3), 0.05, 0.3)]),
     "opening in the STL": (lever(), [torn()]),
+    "hole with straight sides": (prism(), [mesh(ASKEW * prism())]),
+    "hole printed shut by one triangle": (prism(), [plugged()]),
 }
+# By hand: past a corner, past an edge, above the inside, all of a triangle with sides of 1 along x and y.
+flat = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]], float)
+for place, far in (((3, 0, 0), 2), ((.5, -2, 0), 2), ((.2, .2, 3), 3), ((1, 1, 0), .5 ** .5)):
+    assert abs(motion["distances"](np.array(place, float), flat)[0] - far) < 1e-9, place
 answers = {}
 for name, (part, files) in CASES.items():
     printed = []
