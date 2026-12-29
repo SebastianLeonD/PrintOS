@@ -27,6 +27,14 @@ def lever(hole=5.0, extra=0.0, recess=0.0):
     return part
 
 
+def tray(hole=5.0, corner=2.5, extra=0.0):
+    """Hollow, rounded where three faces meet inside: there the mesher ignores the distance it is given, so the drawn side is off too."""
+    room = bd.extrude(bd.Pos(0, 0, -4) * bd.RectangleRounded(36, 26, 4), 20)
+    room = bd.fillet(room.faces().sort_by(bd.Axis.Z)[0].edges(), corner)
+    part = bd.Box(40, 30, 12) - room + bd.Pos(22, 9, 3) * bd.Box(6, 5, 4) - bd.Pos(8, 3) * bd.Cylinder(hole / 2, 40)
+    return part - bd.Pos(16, 11) * bd.Cylinder(extra / 2, 40) if extra else part
+
+
 def sheet(hole):
     part = bd.Box(30, 20, 0.2)
     return part - bd.Pos(4, 3) * bd.Cylinder(1, 5) if hole else part
@@ -126,6 +134,15 @@ CASES = {
     "gear": (gear(), [mesh(ASKEW * gear())]),
     "coarse gear": (gear(), [coarse(MOVED * gear())]),
     "large free form": (bd.scale(blob(), 3), [mesh(ASKEW * bd.scale(blob(), 3), 0.05, 0.3)]),
+    "rounded corners": (tray(), [mesh(tray(), 0.005, 0.05)]),
+    "rounded corners askew": (tray(), [mesh(ASKEW * tray(), 0.005, 0.05)]),
+    "rounded corners, coarse": (tray(), [coarse(MOVED * tray())]),
+    "rounded corners, hole printed wider": (tray(), [mesh(tray(hole=5.1), 0.005, 0.05)]),
+    "rounded corners, hole drawn wider": (tray(hole=5.1), [mesh(tray(), 0.005, 0.05)]),
+    "rounded corners, mirrored": (tray(), [mesh(tray().mirror(bd.Plane.XZ), 0.005, 0.05)]),
+    "rounded corners 0.02 rounder": (tray(), [mesh(tray(corner=2.02), 0.005, 0.05)]),
+    "rounded corners, hole through one printed": (tray(), [mesh(tray(extra=1), 0.005, 0.05)]),
+    "rounded corners, hole through one drawn": (tray(extra=1), [mesh(tray(), 0.005, 0.05)]),
     "opening in the STL": (lever(), [torn()]),
     "hole with straight sides": (prism(), [mesh(ASKEW * prism())]),
     "hole printed shut by one triangle": (prism(), [plugged()]),

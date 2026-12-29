@@ -1,5 +1,10 @@
 # Older issues
 
+## 2026-12-28 — The strength test could give an answer it had no right to
+- **Symptom:** an old STEP file, a failed solve or half a solution still produced a strength, and 2.96 was shown as 3.0.
+- **Root cause:** only the existence of the solver's files was checked.
+- **Fix:** the STEP must come from the design script, the solution must be complete, and numbers round down.
+
 ## 2026-12-28 — A saved strength test broke after every design change
 - **Root cause:** text-to-cad's face names change with the shape.
 - **Fix:** studies name faces by where their centre is, `"at X,Y,Z"`, and the command prints which face it found.

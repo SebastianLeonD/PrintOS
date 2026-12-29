@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — `motion` did not recognise a hollow part with rounded inside corners
+- **Symptom:** "Nothing has the shape of box, lid", with an STL fresh from the same script.
+- **Root cause:** the drawn side of the comparison was wrong, not the print. The corners of the STL lay within 0.00001 mm of the drawn surface, but they were held against our own fine mesh of it. That was asked for at 0.002 mm, and where a fillet runs round a corner the mesher left it 0.0106 mm off, twice what is allowed.
+- **Fix:** a corner that misses the mesh is measured against the exact surface, to the same 0.005 mm. No limit was loosened.
+
 ## 2026-12-29 — On the phone and in the Mac window: "PrintOS is not running any more"
 - **Symptom:** the page opened, every request failed, though the server ran. In Chrome all was well.
 - **Root cause:** the key was kept as `sessionStorage.key`. That is a built-in function, and Safari gives the function back.
@@ -66,8 +71,3 @@
 - **Symptom:** a checked file (4 walls, 20% infill, 13.7 g) became 2 walls, 15% and 9.7 g when sliced in the window.
 - **Root cause:** the command line leaves `different_settings_to_system` empty, and the window then returns to the preset's values. The checks read the file, never what the window makes of it.
 - **Fix:** `slicer.py` writes the list and the check demands it. The MCP server's `apply_settings` had the same fault and now does the same. Proven in Bambu Studio 2.9.2: the window's own slice gives the same grams and minutes. After a Bambu Studio update, compare those two numbers again.
-
-## 2026-12-28 — The strength test could give an answer it had no right to
-- **Symptom:** an old STEP file, a failed solve or half a solution still produced a strength, and 2.96 was shown as 3.0.
-- **Root cause:** only the existence of the solver's files was checked.
-- **Fix:** the STEP must come from the design script, the solution must be complete, and numbers round down.
