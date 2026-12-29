@@ -6,9 +6,10 @@ the air film too, which alone doubles the rise or more. Sources: knowledge/heat.
 import math
 
 SOFTENS = {"PLA": 54, "PETG": 65}  # C, the lower heat deflection figure on Bambu's data sheets
-# Each guess as (cautious, kind).
-FILM = (5.9, 20)  # W/m2K, still air plus radiation, from one surface
-PLASTIC = (0.10, 0.21)  # W/mK, printed at 15% infill up to solid
+PLASTIC = (0.10, 0.21)  # W/mK, printed at 15% infill up to solid, as (cautious, kind)
+DOWN, SIDE = 0.59, 1.42  # still air under a warm face that looks down, and along an upright one, the best there is
+GLOW = (0.90, 0.97)  # emissivity of plastics, as (cautious, kind)
+SHARE = (0.95, 1)  # formulas like these promised up to 3.5% more cooling than a flow simulation of small boxes found
 
 
 def pair(text, low, high, what):
@@ -32,44 +33,96 @@ def lengths(text, count, what, low=1):
     return values
 
 
-def box(watts, size, wall, film, plastic, all_faces):
-    """Degrees above the room of (the air inside, the inside of the wall) in a closed box. Sizes in mm."""
-    def area(x, y, z):
-        faces = sorted((x * y, y * z, x * z))
-        return (2 * sum(faces) - (0 if all_faces else faces[-1])) / 1e6
-    outside, inside = area(*size), area(*(v - 2 * wall for v in size))
-    skin = watts / (film * outside)
-    through = watts * wall / 1000 / (plastic * math.sqrt(inside * outside))
-    return skin + through + watts / (film * inside), skin + through
+def film(rise, room, still, sees, glow, length):
+    """W/m2K from a face this many degrees above the room: moving air plus radiation. Length in mm."""
+    cold, warm = room + 273, room + rise + 273
+    return still * (rise / length * 1000) ** .25 + sees * glow * 5.67e-8 * (warm * warm + cold * cold) * (warm + cold)
 
 
-def bessel_k1(x):
-    return sum(math.exp(-x * math.cosh(u / 100)) * math.cosh(u / 100) for u in range(1, 1500)) / 100 + math.exp(-x) / 200
+def solve(carried, watts):
+    """The rise at which this much heat is carried away. More rise always carries more."""
+    low, high = 0, 1
+    while carried(high) < watts:
+        high *= 2
+    for _ in range(50):
+        middle = (low + high) / 2
+        low, high = (middle, high) if carried(middle) < watts else (low, middle)
+    return high
 
 
-def bessel_i1(x):
-    return sum(math.exp(x * math.cos(a)) * math.cos(a) for a in ((i + .5) * math.pi / 400 for i in range(400))) / 400
+def box(watts, room, size, wall, air, plastic, free):
+    """Degrees above the room of (the air inside, the inside of the wall) in a closed box. Sizes in mm.
+
+    air: False for the worst still air, True for the best. free: whether all six faces cool. If not, the largest is
+    blocked, the one opposite looks down, and what blocks it also takes half the view of the other four.
+    """
+    def faces(x, y, z):
+        *small, large = sorted((x * y / 1e6, y * z / 1e6, x * z / 1e6))
+        return large * (2 if free else 1), 2 * sum(small)
+
+    def carried(rise, cold, size):
+        large, small = faces(*size)
+        length = min(size) if air else max(size)
+        return SHARE[air] * rise * (large * film(rise, cold, SIDE if air else DOWN, 1, GLOW[air], length)
+                                    + small * film(rise, cold, SIDE, 1 if free else .5, GLOW[air], length))
+    inner = [v - 2 * wall for v in size]
+    skin = solve(lambda rise: carried(rise, room, size), watts)
+    through = watts * wall / 1000 / (plastic * math.sqrt(sum(faces(*size)) * sum(faces(*inner))))
+    # Inside, the source glows at the walls as if it were only as hot as the air. It is hotter, so this is cautious.
+    wall_rise = skin + through
+    return wall_rise + solve(lambda rise: carried(rise, room + wall_rise, inner), watts), wall_rise
 
 
-def spot(watts, radius, edge, wall, film, plastic):
-    """Degrees above the room in the middle of a heated disc on a thin round plate that cools by film. Sizes in mm."""
-    fade = math.sqrt(film / (plastic * wall / 1000)) / 1000  # 1/mm: how fast the heat dies away sideways
-    r, e = fade * radius, fade * edge
-    spread = r * (bessel_k1(r) - bessel_i1(r) * bessel_k1(e) / bessel_i1(e))
-    return watts / (math.pi * radius ** 2 / 1e6) / film * (1 - spread)
+def spot(watts, radius, edge, wall, plastic, cooling):
+    """Degrees above the room in the middle of a heated disc on a thin round plate, worked out ring by ring. Sizes in mm.
+
+    cooling: W/m2K for a rise, both sides together.
+    """
+    ends = [radius * i / 100 for i in range(101)]
+    if edge > radius * 1.001:
+        ends += [radius * (edge / radius) ** (i / 200) for i in range(1, 201)]
+    area = [math.pi * (b * b - a * a) / 1e6 for a, b in zip(ends, ends[1:])]
+    middle = [(a + b) / 2 for a, b in zip(ends, ends[1:])]
+    link = [2 * math.pi * plastic * wall / 1000 / math.log(b / a) for a, b in zip(middle, middle[1:])] + [0]
+    source = [watts * a / sum(area[:100]) if i < 100 else 0 for i, a in enumerate(area)]
+    rises = [1] * len(area)
+    for _ in range(200):
+        # What a ring takes in, it gives to the air and to the next ring: eliminate outwards, then fill in inwards.
+        ahead, own, left, last = [], [], 0, (0, 0)
+        for a, rise, out, heat in zip(area, rises, link, source):
+            pivot = cooling(rise) * a + out + left * (1 - last[0])
+            last = out / pivot, (heat + left * last[1]) / pivot
+            ahead.append(last[0])
+            own.append(last[1])
+            left = out
+        found = [own[-1]]
+        for a, o in zip(ahead[-2::-1], own[-2::-1]):
+            found.append(o + a * found[-1])
+        found.reverse()
+        if abs(found[0] - rises[0]) < 1e-6 * found[0]:
+            return found[0]
+        # A small step each time: glow grows so fast with heat that whole steps overshoot.
+        rises = [max(r ** .7 * f ** .3, 1e-9) for r, f in zip(rises, found)]
+    raise ValueError("No answer: the sum did not settle")
 
 
-def hottest_in_box(size, wall, watts, room, film, plastic, kind):
-    air, plastic_inside = box(watts, size, wall, film, plastic, all_faces=kind)
+def hottest_in_box(size, wall, watts, room, air, plastic, free, even):
+    inside, skin = box(watts, room, size, wall, air, plastic, free)
     # The wall is cooler than the air inside, but nobody knows by how much right above the source. So cautiously: as hot.
-    return room + (plastic_inside if kind else air)
+    return room + (skin if even else inside)
 
 
-def hottest_at_spot(plate, radius, wall, watts, room, film, plastic, kind):
+def hottest_at_spot(plate, radius, wall, watts, room, air, plastic, free):
+    def cooling(rise):
+        if air:
+            one = film(rise, room, SIDE, 1, GLOW[1], 2 * radius)
+        else:  # the worse of looking down with a clear view, and upright with something blocking half the view
+            one = min(film(rise, room, DOWN, 1, GLOW[0], max(plate)), film(rise, room, SIDE, .5, GLOW[0], max(plate)))
+        return SHARE[air] * one * (2 if free else 1)
     # Cautious: only the far side cools, the nearest edge is all round, and all heat crosses the full wall.
-    edge = math.sqrt(plate[0] * plate[1] / math.pi) if kind else min(plate) / 2
-    across = 0 if kind else watts / (math.pi * radius ** 2 / 1e6) * wall / 1000 / plastic
-    return room + across + spot(watts, radius, edge, wall, film * (2 if kind else 1), plastic)
+    edge = math.sqrt(plate[0] * plate[1] / math.pi) if free else min(plate) / 2
+    across = 0 if free else watts / (math.pi * radius ** 2 / 1e6) * wall / 1000 / plastic
+    return room + across + spot(watts, radius, edge, wall, plastic, cooling)
 
 
 def answer(args):
@@ -96,7 +149,7 @@ def answer(args):
 
         def hottest(*guess):
             return hottest_in_box(size, wall, *guess)
-        last = "which faces are free: one large face may be blocked"
+        last = {"whether all six faces are free": (False, True), "how much hotter the wall gets right above the source": (False, True)}
     else:
         if not args.touch:
             raise ValueError("--plate needs --touch, the width in mm of the spot where the heat goes in")
@@ -106,9 +159,9 @@ def answer(args):
 
         def hottest(*guess):
             return hottest_at_spot(plate, touch / 2, wall, *guess)
-        last = "whether one side or both can cool"
-    guesses = {"the heat in watts": watts, "the room temperature": room, "how well air carries heat away": FILM,
-               "how well the printed plastic conducts": PLASTIC, last: (False, True)}
+        last = {"whether one side or both can cool, and how evenly": (False, True)}
+    guesses = {"the heat in watts": watts, "the room temperature": room, "how well air carries heat away": (False, True),
+               "how well the printed plastic conducts": PLASTIC} | last
     worst = [cautious for cautious, _ in guesses.values()]
     high, low = hottest(*worst), hottest(*(kind for _, kind in guesses.values()))
     if not math.isfinite(high) or not math.isfinite(low):

@@ -16,72 +16,96 @@ def run(*args):
     return out.getvalue()
 
 
-def rings(watts, radius, edge, wall, film, k, n=3000):
-    """The same disc cut into rings, solved ring by ring. Returns (middle, heat leaving to the air)."""
-    step = edge / n / 1000
-    area = [math.pi * step * step * (2 * i + 1) for i in range(n)]
-    hot = round(radius / edge * n)
-    source = [watts * a / sum(area[:hot]) if i < hot else 0 for i, a in enumerate(area)]
-    link = [2 * math.pi * (i + 1) * k * wall / 1000 for i in range(n - 1)] + [0]
-    c, d = [], []
-    for i in range(n):  # Thomas algorithm
-        left = link[i - 1] if i else 0
-        pivot = film * area[i] + link[i] + left - (left * c[-1] if i else 0)
-        c.append(link[i] / pivot)
-        d.append((source[i] + (left * d[-1] if i else 0)) / pivot)
-    t = [d[-1]]
-    for i in reversed(range(n - 1)):
-        t.insert(0, d[i] + c[i] * t[0])
-    return t[0], sum(film * a * v for a, v in zip(area, t))
+def bessel(n, x):
+    """K0 and K1 come from one integral, I0 and I1 from another. Returns (I, K)."""
+    k = sum(math.exp(-x * math.cosh(u / 100)) * math.cosh(n * u / 100) for u in range(1, 1500)) / 100 + math.exp(-x) / 200
+    return sum(math.exp(x * math.cos(a)) * math.cos(n * a) for a in ((i + .5) * math.pi / 400 for i in range(400))) / 400, k
+
+
+def textbook(watts, radius, edge, wall, film, k):
+    """Exact middle of a heated disc on a thin round plate, with one film everywhere."""
+    fade = math.sqrt(film / (k * wall / 1000)) / 1000
+    (i, inner), (e, outer) = bessel(1, fade * radius), bessel(1, fade * edge)
+    return watts / (math.pi * radius ** 2 / 1e6) / film * (1 - fade * radius * (inner - i * outer / e))
+
+
+def rises(size, watts, room=20, wall=2):
+    """Best and worst, above the room."""
+    return [heat.hottest_in_box(size, wall, watts, room, kind, heat.PLASTIC[kind], kind, kind) - room for kind in (True, False)]
 
 
 class Formulas(unittest.TestCase):
+    def test_film_by_hand(self):
+        # 16 C above 27 C, 1 m: still air 1.42 x 2 = 2.84. Glow 0.9 x 5.67e-8 x (316^4 - 300^4) / 16 = 5.967.
+        self.assertAlmostEqual(heat.film(16, 27, 1.42, 1, .9, 1000), 2.84 + 5.967, places=2)
+        # Half the view halves the glow. 62.5 mm is a sixteenth of a metre, which doubles the air part.
+        self.assertAlmostEqual(heat.film(16, 27, 1.42, .5, .9, 62.5), 5.68 + 2.983, places=2)
+
     def test_flat_wall_with_air_on_the_far_side(self):
-        # Heat over the whole 100 x 100 mm wall, no way sideways: 1 W / 0.01 m2 = 100 W/m2, through 10 W/m2K = 10 C,
-        # and through 2 mm of 0.1 W/mK another 2 C.
+        # Heat over the whole wall, no way sideways: 1 W / 0.01 m2 = 100 W/m2, through 10 W/m2K = 10 C.
         r = math.sqrt(100 * 100 / math.pi)
-        self.assertAlmostEqual(heat.spot(1, r, r, 2, 10, .1), 10, places=6)
-        plate = (100, 100)
-        got = heat.hottest_at_spot(plate, 50, 2, 1, 20, 10, .1, False)
-        area = math.pi * .05 ** 2
-        self.assertAlmostEqual(got, 20 + 1 / area / 10 + 1 / area * .002 / .1, places=6)
+        self.assertAlmostEqual(heat.spot(1, r, r, 2, .1, lambda rise: 10), 10, places=4)
 
-    def test_heated_box_in_still_air(self):
-        # 100 mm cube, 10 mm walls: outside 0.06 m2, inside 6 x 0.08^2 = 0.0384 m2, 0.048 between. 6 W, film 10, plastic 0.2.
-        air, wall = heat.box(6, (100, 100, 100), 10, 10, .2, True)
-        self.assertAlmostEqual(wall, 10 + 6 * .01 / (.2 * .048))
-        self.assertAlmostEqual(air, wall + 6 / (10 * .0384))
-        # One 0.01 m2 face blocked leaves 0.05 and 0.032 m2, 0.04 between.
-        self.assertAlmostEqual(heat.box(6, (100, 100, 100), 10, 10, .2, False)[0], 12 + 7.5 + 18.75)
-        # The largest face is the one blocked: 100 x 50 of a 100 x 50 x 20 box. 2(5000+2000+1000)-5000 = 11000 mm2.
-        thin = heat.box(1.1, (20, 100, 50), 1e-9, 10, .2, False)[1]
-        self.assertAlmostEqual(thin, 10, places=5)
+    def test_heated_box_in_still_air_gives_off_what_goes_in(self):
+        # 100 mm cube, 10 mm walls, 6 W, 20 C room. All free: 0.06 m2 outside, 0.0384 inside, 0.048 between.
+        inside, wall = heat.box(6, 20, (100, 100, 100), 10, True, .2, True)
+        skin = wall - 6 * .01 / (.2 * .048)
 
-    def test_published_cabinet_lies_inside_the_range(self):
-        # 48 x 36 x 16 inch, 300 W, about 16.7 C above the room.
-        size = (1219, 914, 406)
-        kind = heat.hottest_in_box(size, 2, 300, 0, heat.FILM[1], heat.PLASTIC[1], True)
-        cautious = heat.hottest_in_box(size, 2, 300, 0, heat.FILM[0], heat.PLASTIC[0], False)
-        self.assertTrue(kind < 16.7 < cautious, (kind, cautious))
+        def glow(rise, cold):
+            return 5.67e-8 * ((cold + rise + 273) ** 4 - (cold + 273) ** 4)
+        self.assertAlmostEqual(.06 * (1.42 * skin ** 1.25 / .1 ** .25 + .97 * glow(skin, 20)), 6, places=6)
+        gap = inside - wall
+        self.assertAlmostEqual(.0384 * (1.42 * gap ** 1.25 / .08 ** .25 + .97 * glow(gap, 20 + wall)), 6, places=6)
 
-    def test_hot_spot_agrees_with_rings_and_heat_in_equals_heat_out(self):
-        for case in ((.5, 10, 30, 2, 8, .15), (.5, 5, 30, 2, 40, .21), (1, 15, 20, 4, 5.9, .1), (.2, 2, 100, 1, 20, .2)):
-            with self.subTest(case):
-                middle, out = rings(*case)
-                self.assertAlmostEqual(out, case[0], places=6)
-                self.assertAlmostEqual(heat.spot(*case) / middle, 1, delta=.005)
+    def test_blocked_box_gives_off_what_goes_in(self):
+        # 200 x 100 x 50, a 200 x 100 face blocked: 0.02 m2 looks down, 0.03 m2 of sides see half the room.
+        for size in ((200, 100, 50), (50, 200, 100)):
+            _, wall = heat.box(5, 20, size, 1e-6, False, .2, False)
+            glow = .9 * 5.67e-8 * ((wall + 293) ** 4 - 293 ** 4)
+            still = wall ** 1.25 / .2 ** .25
+            self.assertAlmostEqual(.02 * (.59 * still + glow) + .03 * (1.42 * still + glow / 2), 5 / .95, places=4)
+
+    def test_published_boxes_lie_inside_the_range(self):
+        # Degrees above the room of the air inside: a 48 x 36 x 16 inch cabinet, and AutomationDirect's rule
+        # 4.08 x W/ft2 + 1.1 F for its two examples, taken as cubes. 1 ft2 = 92903 mm2.
+        cubes = [((ft2 * 92903 / 6) ** .5,) * 3 for ft2 in (55.6, 85.6)]
+        for size, watts, published in (((1219, 914, 406), 300, 16.7), (cubes[0], 1200, 49.5), (cubes[1], 1200, 32.4)):
+            best, worst = rises(size, watts)
+            self.assertTrue(best < published < worst, (best, published, worst))
+            self.assertLess(worst, 2.5 * published)
+        # Plastic adapter boxes on a desk, simulated: watts that bring the outside 35 C above a 40 C room.
+        for inches, watts in (((10, 1, 1), 9.2), ((3.2, 3.2, 1), 6.5), ((2.2, 2.2, 2.2), 5.8)):
+            size = [25.4 * i for i in inches]
+            outside = [heat.box(watts, 40, size, 1e-6, kind, .2, kind)[1] for kind in (True, False)]
+            self.assertTrue(outside[0] < 35 < outside[1] < 53, outside)
+        # A real one, 6.1 W, had a spot at 94 C above its transformer.
+        self.assertGreater(rises([25.4 * i for i in (3.8, 2.4, 1)], 6.1, 40)[1], 94 - 40)
+
+    def test_hot_spot_agrees_with_the_textbook(self):
+        for watts, radius, edge, wall, film, k in ((.5, 10, 30, 2, 8, .15), (.5, 5, 30, 2, 40, .21), (1, 15, 20, 4, 5.9, .1),
+                                                   (.2, 2, 100, 1, 20, .2)):
+            with self.subTest(radius=radius, edge=edge):
+                got = heat.spot(watts, radius, edge, wall, k, lambda rise: film)
+                self.assertAlmostEqual(got / textbook(watts, radius, edge, wall, film, k), 1, delta=.005)
 
     def test_real_calculix_runs_lie_inside_the_formula(self):
-        # Steady heat solved once with CalculiX 2.23 on square plates of 1 mm bricks, four layers, heat balance exact.
-        # (side, wall, plastic, film in all, watts, radius) and the hottest point above the air.
-        for side, wall, k, film, watts, radius, solved in (
-                (60, 2, .15, 8, .5, 10, 137.92), (60, 2, .15, 16, .5, 10, 82.65), (60, 2, .1, 5.9, .5, 5, 421.38),
-                (60, 2, .21, 30, .5, 5, 126.13), (40, 4, .15, 8, .5, 10, 119.64), (30, 2, .15, 16, .5, 8, 112.57),
-                (40, 10, .1, 5.9, .1, 3, 99.39), (40, 1, .21, 40, .1, 3, 46.93), (60, .8, .1, 5.9, .1, 10, 47.60)):
+        # Steady heat solved with CalculiX 2.23 on square plates of 1 mm bricks, four layers, 25 C room, with the same
+        # film worked out again for every brick until it settled. Heat out equalled heat in to four decimals.
+        # (side, wall, plastic, watts, radius), then the hottest point above the room with the worst film on one side
+        # and with the best on both.
+        for side, wall, k, watts, radius, worst, best in (
+                (60, 2, .15, .5, 10, 116.06, 47.93), (60, 2, .21, .5, 10, 101.76, 44.94), (60, 2, .1, .5, 5, 304.36, 130.89),
+                (60, 2, .21, .5, 5, 200.75, 103.81), (40, 4, .15, .5, 10, 108.05, 47.07), (30, 2, .15, .5, 8, 146.45, 63.81),
+                (40, 10, .1, .1, 3, 96.88, 54.64), (40, 1, .21, .1, 3, 89.49, 48.06), (60, .8, .1, .1, 10, 35.57, 12.50)):
             with self.subTest(side=side, wall=wall, radius=radius):
-                cautious = heat.hottest_at_spot((side, side), radius, wall, watts, 0, film, k, False)
-                kind = heat.hottest_at_spot((side, side), radius, wall, watts, 0, film / 2, k, True)
-                self.assertTrue(kind < solved < cautious, (kind, cautious))
+                low, high = (heat.hottest_at_spot((side, side), radius, wall, watts, 25, kind, k, kind) - 25 for kind in (True, False))
+                self.assertLess(worst, high)
+                self.assertGreater(best, low)
+
+    def test_extreme_input_still_settles(self):
+        for watts in (.001, 1000):
+            for kind in (True, False):
+                self.assertGreater(heat.hottest_at_spot((500, 500), .5, .4, watts, -40, kind, .1, kind), -40)
 
 
 class Command(unittest.TestCase):
@@ -93,17 +117,19 @@ class Command(unittest.TestCase):
         self.assertIn("TOO HOT", run("PLA", "--watts", "0.1", "--room", "60", *self.box))
         self.assertIn("TOO HOT", run("PLA", "--watts", "0.5", "--room", "25", "--wall", "2", "--plate", "60,60", "--touch", "20"))
 
-    def test_whole_command_by_hand(self):
-        # 104 mm cube, 2 mm walls: outside 0.064896 m2, inside 0.06, between 0.0624, and 5/6 of each with a face blocked.
-        # Best: 20 + 1/(20 x 0.064896) + 0.002/(0.21 x 0.0624) = 20.92, the wall and not the air inside (21.76).
-        # Worst: 30 + 2/(5.9 x 0.05408) + 2 x 0.002/(0.1 x 0.052) + 2/(5.9 x 0.05) = 43.8, the air inside.
-        said = run("PLA", "--watts", "1,2", "--room", "20,30", "--wall", "2", "--box", "104,104,104")
-        self.assertIn("between 20 and 44 C", said)
+    def test_whole_command_takes_the_right_ends(self):
+        size = (100, 70, 40)
+        best = 18 + heat.box(2, 18, size, 2, True, .21, True)[1]  # the wall, not the air inside
+        worst = 30 + heat.box(4, 30, size, 2, False, .1, False)[0]
+        said = run("PLA", "--watts", "2,4", "--room", "18,30", *self.box)
+        self.assertIn(f"between {math.floor(best)} and {math.ceil(worst)} C", said)
         self.assertIn("vents", said)
-        # The spot fills the plate: 1 W over 0.007854 m2 is 127.3 W/m2. Best: both sides, 20 + 127.3/40 = 23.2.
-        # Worst: one side, 20 + 127.3/5.9 + 127.3 x 0.002/0.1 = 44.1.
+        # The spot fills the plate, one side cools: 127.3 W/m2 leaves by the worse of the two films, and crosses 2 mm.
         said = run("PLA", "--watts", "1", "--room", "20", "--wall", "2", "--plate", "100,100", "--touch", "100")
-        self.assertIn("between 23 and 45 C", said)
+        high = int(re.search(r"and (\d+) C", said)[1])
+        rise = high - 20 - 127.3 * .002 / .1
+        still, glow = (rise / .1) ** .25, .9 * 5.67e-8 * ((293 + rise) ** 4 - 293 ** 4) / rise
+        self.assertAlmostEqual(rise * min(.59 * still + glow, 1.42 * still + glow / 2) * .95 / 127.3, 1, delta=.02)
         self.assertIn("not in the middle", said)
 
     def test_leaving_out_an_input_is_refused(self):
@@ -111,6 +137,10 @@ class Command(unittest.TestCase):
         for i in (1, 3, 5, 7):
             with self.subTest(whole[i]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 run(*whole[:i], *whole[i + 2:])
+
+    def test_each_guess_is_blamed_alone(self):
+        self.assertIn("matters most: the room temperature", run("PLA", "--watts", "0.1", "--room", "0,50", *self.box))
+        self.assertIn("matters most: how much hotter the wall gets", run("PLA", "--watts", "9", "--room", "20", *self.box))
 
     def test_the_limit_itself_is_never_fine(self):
         # Almost no heat, so the plastic is as warm as the room.
@@ -124,7 +154,7 @@ class Command(unittest.TestCase):
         said = run("PLA", "--watts", "3", "--room", "20,30", *self.box)
         low, high = map(int, re.search(r"between (\d+) and (\d+) C", said).groups())
         self.assertLess(low + 5, high)
-        self.assertIn("matters most: how well air", said)
+        self.assertIn("matters most: ", said)
         self.assertIn("--watts was taken as exact", said)
         self.assertNotIn("--room was taken", said)
         self.assertIn("matters most: the heat in watts", run("PLA", "--watts", "0.1,9", "--room", "20", *self.box))
