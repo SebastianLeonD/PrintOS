@@ -12,6 +12,12 @@ export function placed({ first, along: [x, y, z], point, turn, slide }, amount) 
   const all = r.map((w, i) => [0, 1, 2, 3].map((j) => w[0] * first[0][j] + w[1] * first[1][j] + w[2] * first[2][j] + (j === 3 ? shift[i] : 0)));
   return [0, 1, 2, 3].flatMap((j) => [all[0][j], all[1][j], all[2][j], j === 3 ? 1 : 0]);
 }
+// The spot is known at two dozen values. In between it glides, but not across the part: there the contact really went elsewhere.
+export function followed(marks, v) {
+  const after = marks.find((m) => m[0] >= v) || marks.at(-1), before = marks.findLast((m) => m[0] <= v) || marks[0], k = after[0] > before[0] ? (v - before[0]) / (after[0] - before[0]) : 0;
+  const [a, b] = [before.slice(1), after.slice(1)];
+  return Math.hypot(...a.map((x, i) => x - b[i])) < 8 ? a.map((x, i) => x + (b[i] - x) * k) : k < .5 ? a : b;
+}
 export function verdict(joint, limit) {
   const u = UNIT[joint.unit] ?? ` ${joint.unit}`, pairs = [...joint.pairs].sort((a, b) => a.gap - b.gap || b.shared - a.shared), bad = pairs.filter((q) => q.hits.length || q.close.length);
   const where = ([[a, b]]) => short(a) === short(b) ? `at ${short(a)}${u}` : `from ${short(a)} to ${short(b)}${u}`;
@@ -48,7 +54,7 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE }) 
     const me = { data, n, joint, value: joint.start, from: joint.start, to: joint.stop, around: box(swept) };
     me.bodies = data.meshes.map((points, i) => ({ id: `move ${n} ${i}`, points, pose: () => placed(joint.motions[i], me.value - joint.start), tint: joint.moves.includes(data.drawn[i].name) ? [1, 1, 1] : [.70, .74, .73] }));
     me.spot = () => { const v = me.value, near = joint.pairs.filter((q) => q.close.some(([a, b]) => v >= a - 1e-6 && v <= b + 1e-6)).sort((a, b) => a.gap - b.gap)[0]?.marks;
-      return near?.length ? near.reduce((a, b) => Math.abs(b[0] - v) < Math.abs(a[0] - v) ? b : a).slice(1) : null; };
+      return near?.length ? followed(near, v) : null; };
     me.says = () => { const v = me.value, inside = (kind) => joint.pairs.some((q) => q[kind].some(([a, b]) => v >= a - 1e-6 && v <= b + 1e-6)); return [`${short(v)}${UNIT[joint.unit] ?? ` ${joint.unit}`}`, inside('hits') ? ', hits' : inside('close') ? ', too close' : '']; };
     return me;
   }
@@ -85,7 +91,7 @@ export function Moves({ view, box, el, button, ask, oops, stage, clear, SAFE }) 
     const play = button('play', 'Play', () => { if (playing) return stop(); let began; play.textContent = 'Stop';
       const step = (t) => { const part = Math.min(1, (t - (began ??= t)) / 5000); set(me.from + (me.to - me.from) * (1 - Math.cos(part * 2 * Math.PI)) / 2); if (part < 1) playing = requestAnimationFrame(step); else stop(); }; playing = requestAnimationFrame(step); });
     play.hidden = calm.matches; // the slider does the same without moving by itself
-    const row = el('div', 'row', null, play, track, out), lines = move ? [el('p', '', verdict(me.joint, me.data.limit))]
+    const row = el('div', 'row', null, play, track, out), lines = move ? [el('p', '', verdict(me.joint, me.data.limit)), ...(me.joint.pairs.some((q) => q.close.length) ? [el('p', 'quiet', 'The ring marks the spot. Parts made to rub or click show up here too.')] : [])]
       : [el('p', '', strength(me.data)), el('div', 'key', null, ...KEY.map((t, i) => { const c = el('span', '', t); c.style.borderColor = SAFE[i]; return c; }).reverse()), el('p', 'quiet', 'Times stronger than this load needs, as solid plastic. Striped grey is beside where it is held: this can\'t tell there.')];
     if (!move) lines.push(el('p', 'quiet', me.to ? `It really bends ${me.most.toFixed(2)} mm. The slider shows that larger:` : 'It bends less than 0.01 mm.'));
     panel.replaceChildren(el('div', 'row', null, title, button('back', 'Back to the part', leave)), ...lines); if (me.to > me.from) panel.append(row);

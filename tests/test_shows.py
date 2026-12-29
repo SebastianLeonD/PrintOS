@@ -1,4 +1,5 @@
 """Seeing a part move and seeing its weak spots: what is offered, and that the page puts things where the joint does."""
+import base64
 import json
 import shutil
 import subprocess
@@ -91,6 +92,16 @@ class Placing(unittest.TestCase):
                          "Hits from -14 to 0 mm: lid and box. Too close at 40 mm: 0.15 mm between lid and box, 0.20 wanted.")
         for holds, start in ((2.96, "Holds 2.9 times this load, aim for 3. It gives"), (3, "Holds 3.0 times this load. It gives"), (99, "Holds over 99 times this load. It"), (.97, "Breaks: it holds only 0.9 times this load. It")):
             self.assertTrue(self.js(f"m.strength({json.dumps(dict(holds=holds, where='between layers'))})").startswith(start), holds)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node")
+class Ring(unittest.TestCase):
+    def test_it_glides_between_known_spots_and_jumps_only_where_the_contact_does(self):
+        # Known at 0, 10 and 20. From the first to the second it moves 4 mm along X, to the third 50 mm.
+        code = """import(process.argv[1]).then(({ followed }) => console.log(JSON.stringify([-1, 0, 2.5, 10, 14, 16, 20, 99].map((v) => followed([[0, 0, 5, 1], [10, 4, 5, 1], [20, 54, 5, 1]], v)[0]))))"""
+        module = "data:text/javascript;base64," + base64.b64encode((Path(__file__).parents[1] / "app/page/moves.js").read_bytes()).decode()
+        said = subprocess.run(["node", "-e", code, module], capture_output=True, text=True, timeout=30)
+        self.assertEqual(said.stdout.strip(), "[0,0,1,4,4,54,54,54]", said.stderr[-500:])
 
 
 if __name__ == "__main__":
