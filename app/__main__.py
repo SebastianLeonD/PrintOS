@@ -20,14 +20,15 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import parts, sizes
+from app import parts, pictures, sizes
 from app.chat import Chat, kill
 from core import __main__ as printos
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/app.css": ("app.css", "text/css"), "/sizes.js": ("sizes.js", "text/javascript"), "/icon.png": ("icon.png", "image/png")}
+         "/chat.js": ("chat.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
 class App:
@@ -36,17 +37,25 @@ class App:
         self.key, self.chats, self.version, self.news = secrets.token_urlsafe(32), {}, 1, threading.Condition(threading.RLock())
 
     def changed(self, chat=None, name=None):
-        """Wake the pages that wait. A chat about something new moves to the part that came out of it."""
+        """Wake the pages that wait. A chat about something new moves to the part that came out of it, which is given back."""
+        moved = None
         with self.news:
             if chat and not (parts.DATA / "chats" / f"part-{name}.json").exists() and not (name in self.chats and self.chats[name].events):
                 moved = Chat(name, self.changed)
-                moved.session, moved.events = chat.session, chat.events + [dict(who="note", text=f"This is now the chat of {name}")]
+                moved.session, moved.events, moved.next = chat.session, chat.events + [dict(who="note", text=f"This is now the chat of {name}")], chat.next
                 moved.save()
                 self.chats[name] = moved
-                chat.session, chat.events, chat.moved = None, [], name
+                chat.session, chat.events, chat.next, chat.moved = None, [], None, name
                 chat.path.unlink(missing_ok=True)
             self.version += 1
             self.news.notify_all()
+        for event in moved.events if moved else []:
+            if event.get("pictures"):
+                try:
+                    pictures.keep(name, event["pictures"], event["text"])
+                except (OSError, ValueError, KeyError) as exc:
+                    moved.add("error", f"The pictures could not be kept with the part: {exc}")
+        return moved
 
     def chat(self, name):
         if name:
@@ -109,12 +118,15 @@ class App:
     def post(self, path, body):
         name = body.get("name", "")
         text = str(body.get("text", "")).strip()
-        if path == "/api/send":
-            if not text:
+        if path in ("/api/send", "/api/pictures"):  # the second may be larger
+            sent = body.get("pictures", []) if path == "/api/pictures" else []
+            if not text and not sent:
                 raise ValueError("Write something first")
             chat = self.chat(name)
             chat.moved = None
-            chat.send(text)
+            chat.send(text, sent, later=body.get("later") is True)
+        elif path == "/api/back":
+            return self.chat(name).take_back()
         elif path == "/api/answer":
             if body.get("answer") not in ("yes", "no", "design"):
                 raise ValueError("Answer yes or no")
@@ -169,7 +181,7 @@ def handler(app):
             self.send_response(code)
             for name, value in (("Content-Type", kind + ("; charset=utf-8" if "text" in kind else "")), ("Content-Length", len(body)), ("Cache-Control", "no-store"),
                                 ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                                ("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
+                                ("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
                 self.send_header(name, str(value))
             self.end_headers()
             self.wfile.write(body)
@@ -188,6 +200,10 @@ def handler(app):
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
                 if body is None and url.path == "/api/model":
                     return self.reply(200, parts.model(q.get("name", ""), q.get("run", ""), int(q.get("n", 0))), "model/stl")
+                if body is None and url.path == "/api/picture":  # only one that stands in that chat
+                    if q.get("id") not in app.chat(q.get("name", "")).pictures():
+                        raise LookupError
+                    return self.reply(200, pictures.read(q["id"]), "image/png" if q["id"].endswith("png") else "image/jpeg")
                 self.reply(200, app.get(url.path, q) if body is None else app.post(url.path, body))
             except ConnectionError:
                 self.close_connection = True  # the page has gone
@@ -202,7 +218,8 @@ def handler(app):
         def do_POST(self):
             try:
                 size = int(self.headers.get("Content-Length", ""))
-                if not 0 <= size <= 1_000_000:
+                most = pictures.BODY if self.path == "/api/pictures" and app.admits(self.headers, True) else 1_000_000
+                if not 0 <= size <= most:
                     raise ValueError
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict) or not isinstance(body.get("name", ""), str):

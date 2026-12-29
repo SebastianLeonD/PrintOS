@@ -1,5 +1,6 @@
 """The app's own chat: the signed-in `claude` program at work in the private folder, asking the owner before it changes anything."""
 import ast
+import base64
 import difflib
 import json
 import os
@@ -12,7 +13,7 @@ import time
 import uuid
 from pathlib import Path
 
-from app import parts
+from app import parts, pictures
 from core import __main__ as printos
 
 PLAIN = {"search", "heat", "clip"}  # these only answer
@@ -170,6 +171,9 @@ class Chat:
         self.path = parts.DATA / "chats" / (f"part-{name}.json" if name else "new.json")
         kept = printos.read(self.path) if self.path.exists() else {}
         self.session, self.events = kept.get("session"), kept.get("events", [])
+        self.next = kept.get("next")  # typed while Claude worked: a message, and `back` once it will not go by itself any more
+        if self.next:
+            self.next["back"] = True
         for event in self.events:
             if event["who"] == "ask" and not event.get("answer"):
                 event["answer"] = "gone"
@@ -177,7 +181,7 @@ class Chat:
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        printos.save(self.path, dict(session=self.session, events=self.events))
+        printos.save(self.path, dict(session=self.session, events=self.events, next=self.next))
 
     def add(self, who, text, **more):
         with self.lock:
@@ -186,20 +190,53 @@ class Chat:
         self.changed()
 
     def look(self):
-        return dict(name=self.name, events=self.events, live=self.live, busy=self.busy, doing=self.doing, began=self.began)
+        return dict(name=self.name, events=self.events, live=self.live, busy=self.busy, doing=self.doing, began=self.began, next=self.next)
 
-    def send(self, text):
+    def send(self, text, sent=(), later=False):
+        """Send it now, or with `later` once the answer that is being written is done."""
         with self.lock:
-            if self.busy:
+            if self.busy and not later:
                 raise ValueError("Claude is still working here. Wait, or press Stop")
-            self.busy, self.live, self.doing, self.began, self.free, self.stopped = True, "", "Thinking", time.time(), False, False
-        self.add("me", text)
-        threading.Thread(target=self.work, args=(text,), daemon=True).start()
+            before = self.next or dict(text="", pictures=[])
+            if self.busy and len(before["pictures"]) + len(sent) > pictures.MOST:
+                raise ValueError(f"At most {pictures.MOST} pictures in one message")
+            names = pictures.take(list(sent)) if sent else []
+            if not self.busy:
+                return self.start(text, names)
+            self.next = dict(text="\n\n".join(t for t in (before["text"], text) if t), pictures=before["pictures"] + names)
+            self.save()
+        self.changed()
 
-    def work(self, text):
+    def start(self, text, names):
+        self.busy, self.live, self.doing, self.began, self.free, self.stopped = True, "", "Thinking", time.time(), False, False
+        self.add("me", text, **(dict(pictures=names) if names else {}))
+        threading.Thread(target=self.work, args=(text, names), daemon=True).start()
+
+    def go_on(self):
+        with self.lock:
+            if self.next and not self.busy and not self.next.get("back"):
+                message, self.next = self.next, None
+                self.start(message["text"], message["pictures"])
+
+    def take_back(self):
+        """Give the waiting message to the page that asks for it, pictures and all. Only one page gets it."""
+        with self.lock:
+            message = self.next or dict(text="", pictures=[])
+            found = [base64.b64encode(pictures.read(n)).decode() for n in message["pictures"] if (parts.DATA / "pictures" / n).is_file()]
+            self.next = None
+            pictures.forget(message["pictures"])
+            if message["text"] or found:
+                self.save()
+        self.changed()
+        return dict(text=message["text"], pictures=found)
+
+    def pictures(self):
+        return [n for e in self.events + [self.next or {}] for n in e.get("pictures", [])]
+
+    def work(self, text, names):
         before, error = set(parts.names()), None
         try:
-            error = self.turn(text)
+            error = self.turn(text, names)
         except (OSError, ValueError) as exc:
             error = str(exc)
         with self.lock:
@@ -215,12 +252,17 @@ class Chat:
         elif error:
             self.add("error", error)
         new = set(parts.names()) - before
-        self.busy = False
-        self.changed(self if not self.name and len(new) == 1 else None, *new)
+        with self.lock:
+            if self.next and (self.stopped or error):
+                self.next["back"] = True
+                self.save()
+            self.busy = False
+        (self.changed(self if not self.name and len(new) == 1 else None, *new) or self).go_on()
 
     def command(self):
         project = parts.PROJECTS / self.name if self.name else None
-        where = (f"They are looking at the part in {project}. Read its PROJECT.md first." if project else
+        where = (f"They are looking at the part in {project}. Read its PROJECT.md first." + (
+                 " Photos they sent of it are in its photos/ folder." if (project / "photos").is_dir() else "") if project else
                  f"They are on the first screen. If they describe a new object, start it with `new` in {parts.PROJECTS} before anything else.")
         words = [os.environ.get("PRINTOS_CLAUDE") or shutil.which("claude") or str(Path.home() / ".local/bin/claude"),
                  "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -229,7 +271,20 @@ class Chat:
                  "--append-system-prompt", TOLD.format(where=where, root=parts.ROOT)]
         return words + (["--resume", self.session] if self.session else [])
 
-    def turn(self, text):
+    def message(self, text, names):
+        """What Claude gets: the pictures themselves, the words, and where the pictures are kept."""
+        if not names:
+            return text
+        blocks = [pictures.block(n) for n in names]
+        if self.name:
+            try:
+                text += "\n\n(Kept with the part, in this order: " + ", ".join(map(str, pictures.keep(self.name, names, text))) + ")"
+            except (OSError, ValueError, KeyError) as exc:
+                self.add("error", f"Claude sees the pictures, but they could not be kept with the part: {exc}")
+        return blocks + ([dict(type="text", text=text.strip())] if text.strip() else [])
+
+    def turn(self, text, names):
+        content = self.message(text, names)
         # Its own sign-in is used: a key in the environment would be billed apart. In the background a slice would outlive the answer.
         env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE"))}
         env |= dict(UV_OFFLINE="1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1", BASH_DEFAULT_TIMEOUT_MS="1800000", BASH_MAX_TIMEOUT_MS="1800000")
@@ -243,7 +298,7 @@ class Chat:
             kill(process)
         reader = threading.Thread(target=lambda: last.extend(process.stderr.read()[-1500:].splitlines()), daemon=True)
         reader.start()
-        self.tell(dict(type="user", message=dict(role="user", content=text)))
+        self.tell(dict(type="user", message=dict(role="user", content=content)))
         result = None
         for line in process.stdout:
             try:
@@ -357,17 +412,18 @@ class Chat:
             self.stopped, self.doing, process = True, "Stopping", self.process
             if not process:
                 return
-            self.tell(dict(type="control_request", request_id="stop", request=dict(subtype="interrupt")))
-            timer = threading.Timer(4, kill, (process,))
+            timer = threading.Timer(4, kill, (process,))  # first: while a large message is still going in, telling has to wait
             timer.daemon = True
             timer.start()
+            self.tell(dict(type="control_request", request_id="stop", request=dict(subtype="interrupt")))
             self.changed()
 
     def forget(self):
         with self.lock:
             if self.busy:
                 raise ValueError("Claude is still working here. Press Stop first")
-            self.session, self.events = None, []
+            pictures.forget(self.pictures())
+            self.session, self.events, self.next = None, [], None
             self.path.unlink(missing_ok=True)
         self.changed()
 

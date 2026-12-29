@@ -4,7 +4,7 @@ import WebKit
 // PrintOS in a window of its own. It starts the server, shows its page, and ends it when you quit.
 // Built with an address, it shows the PrintOS of another Mac instead and starts nothing.
 @main final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
-    var window: NSWindow!, web: WKWebView!, home: URL?
+    var window: NSWindow!, web: WKWebView!, home: URL?, title: NSKeyValueObservation?
     let server = Process(), keep = Pipe(), said = Pipe()
 
     static func main() { let app = NSApplication.shared, it = App(); app.delegate = it; app.setActivationPolicy(.regular); withExtendedLifetime(it) { app.run() } }
@@ -15,6 +15,7 @@ import WebKit
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "PrintOS"; window.appearance = NSAppearance(named: .aqua); window.backgroundColor = web.underPageBackgroundColor
         window.minSize = NSSize(width: 400, height: 520); window.isReleasedWhenClosed = false; window.contentView = web; window.center(); window.setFrameAutosaveName("main")
+        title = web.observe(\.title) { [weak self] web, _ in self?.window.title = web.title.flatMap { $0.isEmpty ? nil : $0 } ?? "PrintOS" } // it says when Claude asks
         menus(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         start()
     }
@@ -58,6 +59,10 @@ import WebKit
     func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError error: Error) {
         if (error as NSError).code == NSURLErrorCancelled || server.isRunning { return }
         web.loadHTMLString("<meta charset=utf-8><style>body{font:17px/1.5 'Avenir Next';background:#2b6152;color:#fff;display:grid;place-content:center;justify-items:center;height:90vh;text-align:center}p{max-width:25rem;color:#dfeae4}h2{font:700 34px 'DIN Alternate'}a{background:#fff;color:#14302a;border-radius:8px;padding:10px 18px;font-weight:600;text-decoration:none}</style><h2>PrintOS does not answer</h2><p>Open PrintOS on the Mac your designs are on, turn on “On your phone” there, and check that Tailscale is on here.</p><a href='printos-again:'>Try again</a>", baseURL: nil)
+    }
+    func webView(_: WKWebView, runOpenPanelWith wanted: WKOpenPanelParameters, initiatedByFrame _: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel(); panel.allowsMultipleSelection = wanted.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
     func webViewWebContentProcessDidTerminate(_: WKWebView) { reload() }
 
