@@ -30,6 +30,13 @@ if text == "sleep":
     m = json.loads(sys.stdin.readline())  # the request to stop
     say(type="result", is_error=False, session_id=session)
     sys.exit()
+if text == "withdraw":  # asks twice, takes the first one back
+    for n in (1, 2):
+        say(type="control_request", request_id=f"w{n}", request=dict(subtype="can_use_tool", tool_name="Bash", input=dict(command=f"c{n}")))
+    say(type="control_cancel_request", request_id="w1")
+    m = json.loads(sys.stdin.readline())["response"]
+    say(type="result", is_error=True, result=f"{m['request_id']} {m['response']['behavior']}", session_id=session)
+    sys.exit()
 if text == "deaf":
     time.sleep(60)
 answers = [ask(n, *q[:2], **(q[2] if len(q) > 2 else {})) for n, q in enumerate(json.loads(text) if text.startswith("[") else [])]

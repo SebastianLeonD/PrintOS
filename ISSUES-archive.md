@@ -1,5 +1,15 @@
 # Older issues
 
+## 2026-12-28 — Parts that start in mid-air passed
+- **Symptom:** a hanging pin, cone and ball were sliced without support and passed.
+- **Root cause:** only long unsupported lines counted. The first ring is short, and later layers rest on it.
+- **Fix:** a line that touches nothing is its own fault, over 1 mm (`core/check.py`).
+
+## 2026-12-28 — Deleting old runs could hand over the wrong file
+- **Symptom:** after deleting runs 1 to 3 of 4, a new failed run was named 2 and run 4 still counted as the latest.
+- **Root cause:** runs were numbered by how many there were.
+- **Fix:** number from the last name.
+
 ## 2026-12-28 — A stopped slice left "Checks passed" on the page
 - **Root cause:** `PROJECT.md` was written only at the end of a command.
 - **Fix:** written when a run starts and after every command, including refused ones.

@@ -265,6 +265,15 @@ class Page(Served):
         self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="yes"))
         self.assertEqual(next(e for e in self.talk("one")["events"] if e["who"] == "ask")["answer"], "gone")
 
+    def test_a_question_claude_takes_back_can_not_be_answered(self):
+        self.ask("POST", "/api/send", dict(name="one", text="withdraw"))
+        c = self.talk("one", lambda c: any(e.get("answer") == "gone" for e in c["events"]))
+        first, second = [e for e in c["events"] if e["who"] == "ask"]
+        self.assertEqual((first["answer"], second.get("answer")), ("gone", None))
+        for event in (first, second):
+            self.ask("POST", "/api/answer", dict(name="one", id=event["id"], answer="yes"))
+        self.assertEqual(self.talk("one")["events"][-1]["text"], "w2 allow")
+
     def test_what_went_wrong_is_said(self):
         for text, said in (("die", "no sign-in"), ("limit", "You've hit your limit")):
             self.ask("POST", "/api/send", dict(name="one", text=text))
