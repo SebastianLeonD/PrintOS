@@ -17,6 +17,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **Instructions are short and checks are code.** Agents skip long instructions. They cannot skip `ready`.
 - **Required settings are read back from the sliced file.** Bambu Studio ignores names it does not know, without saying so.
 - **`search` reads the text, the map only adds links.** Graphify matches headings, not text, and asked directly it answered "why does my print warp" with printer code. So `search` ranks the sections and the map names the linked notes.
+- **The list of changed settings is written into the finished file.** Bambu Studio's window ignores any changed setting that the list does not name.
 - **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
 - **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating. They are cautious choices. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
 - **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.

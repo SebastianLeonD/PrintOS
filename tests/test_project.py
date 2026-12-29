@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -312,6 +313,24 @@ class Project(Workbench):
         said = self.run_("slice", "--why", "x")
         self.assertIn("Generic PETG @BBL A1 #000000", said)
         self.assertIn("filament_type should be", self.run_("slice", "--why", "x", ok=False, FAKE_SETTINGS='{"filament_type": ["PLA"]}'))
+
+    def test_the_file_lists_what_was_changed(self):
+        # Bambu Studio drops every changed setting that this list does not name, so a file without it must not pass.
+        self.start(settings={"wall_loops": 4, "sparse_infill_density": "20%", "enable_support": 0, "nozzle_temperature": "215"})
+        self.run_("slice", "--why", "x")
+        plate = self.p / "runs/run-0001/slice.3mf"
+        name = "Metadata/project_settings.config"
+        with zipfile.ZipFile(plate) as z:
+            parts = {n: z.read(n) for n in z.namelist()}
+        settings = json.loads(parts[name])
+        self.assertEqual(settings["different_settings_to_system"],
+                         ["wall_loops;sparse_infill_density;enable_support", "nozzle_temperature", ""])
+        self.assertIn("Metadata/plate_1.gcode.md5", parts)
+        parts[name] = json.dumps(settings | {"different_settings_to_system": ["", "", ""]})
+        with zipfile.ZipFile(plate, "w") as z:
+            for n, data in parts.items():
+                z.writestr(n, data)
+        self.assertIn("different_settings_to_system should be", self.run_("status", ok=False))
 
     def test_orient_compares_and_changes_nothing(self):
         self.start()

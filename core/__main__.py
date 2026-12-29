@@ -180,7 +180,7 @@ def slice_run(project, config, why):
     try:
         presets, want = slicer.configure(before["profile"], config["settings"])
         placed, run["sizes"] = place(build(project, config, folder), folder, config["rotate"])
-        plate = slicer.run(folder, placed, presets)
+        plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
         for path in placed:
             path.unlink()
         run["problems"], run["facts"] = check(plate, want, len(placed))
@@ -322,7 +322,7 @@ def orient(project, config, extra):
             folder.mkdir()
             try:
                 placed, _ = place(models, folder, pose)
-                return pose, *check(slicer.run(folder, placed, presets), want, len(models))
+                return pose, *check(slicer.run(folder, placed, presets, want["different_settings_to_system"]), want, len(models))
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 return pose, [str(exc)], {}
         poses = dict.fromkeys([tuple(config["rotate"]), *POSES, *extra])

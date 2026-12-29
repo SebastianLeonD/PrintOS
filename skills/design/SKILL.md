@@ -8,9 +8,10 @@ description: Create or change a printable object. Use for any request to make, m
    - Real sizes of whatever it must fit: maker's drawing or datasheet first, then a standard, then someone's measurement. Put the source next to the value in the script. For a tight fit, also ask the owner to measure theirs.
    If how it looks is a choice, show two or three simple versions as pictures and let the owner pick before finishing one.
 3. Write the design as a script in the project's `inputs/`, with every dimension a named value at the top. If the `cad` command is installed, follow the [cad skill](../cad/SKILL.md), run `cad server start`, export both STL and STEP, and give the owner the `view:` link so they can watch the part change. If anything must fit, export the STL finer, `export("clip.stl", tolerance=0.005, angle=3)`: the default leaves flat sides on holes that took 0.03 mm off each side of an 8 mm hole. Otherwise use CadQuery through `uv`. Installing anything needs the owner's yes.
-4. Make the script test itself. Assert the requested sizes, one valid solid per part, and that moving parts clear each other through the whole movement. A failed assert stops the print.
-5. In `project.json` set `build` to the command as a list, and `models` to the STL files it writes:
+4. More than one part on a plate: place them in the script and export one STL, 15 mm or more apart. Bambu Studio's own arranging leaves under 3 mm, and touching brims pull each other loose. On the A1 a tall thin part stands with its wide side along Y, the way the plate moves.
+5. Make the script test itself. Assert the requested sizes, one valid solid per part, and that moving parts clear each other through the whole movement. A failed assert stops the print.
+6. In `project.json` set `build` to the command as a list, and `models` to the STL files it writes:
    `"build": ["cad", "run", "clip.py"], "models": ["clip.stl"]`, or for CadQuery
    `"build": ["uv", "run", "--python", "3.12", "--with", "cadquery>=2.6,<2.8", "python", "make.py"], "models": ["clip.stl"]`
    For a downloaded STL, leave `build` empty. If some parts are scripted and one is downloaded, have the script write out the downloaded one too.
-6. Continue with the print skill.
+7. Continue with the print skill.

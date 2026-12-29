@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-28 — Bambu Studio threw away our settings when it opened the file
+- **Symptom:** a checked file (4 walls, 20% infill, 13.7 g) became 2 walls, 15% and 9.7 g when sliced in the window.
+- **Root cause:** the command line leaves `different_settings_to_system` empty, and the window then returns to the preset's values. The checks read the file, never what the window makes of it.
+- **Fix:** `slicer.py` writes the list and the check demands it. Proven in Bambu Studio 2.9.2: the window's own slice gives the same grams and minutes. After a Bambu Studio update, compare those two numbers again.
+
 ## 2026-12-28 — The strength test could give an answer it had no right to
 - **Symptom:** an old STEP file, a failed solve or half a solution still produced a strength, and 2.96 was shown as 3.0.
 - **Root cause:** only the existence of the solver's files was checked.

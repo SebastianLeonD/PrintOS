@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 APP = Path("/Applications/BambuStudio.app/Contents")
 STUDIO = Path(os.environ.get("BAMBU_STUDIO", APP / "MacOS/BambuStudio"))
@@ -39,17 +40,34 @@ def configure(profile, settings):
             "filament_settings_id": profile["filament"], "curr_bed_type": profile["plate"],
             "filament_colour": profile["colour"], "printer_model": machine["printer_model"],
             "nozzle_diameter": machine["nozzle_diameter"], "filament_type": filament["filament_type"]}
+    changed = {"process": [], "filament": []}
     for key, value in settings.items():
         if key in want or key in machine:
             raise ValueError(f"{key} belongs to the printer profile. Use profile_changes, or for a filament "
                              f"value its own name, such as filament_{key.removeprefix('filament_')}")
         target = filament if key in filament else process
+        changed["filament" if target is filament else "process"].append(key)
         target[key] = [text(value)] if isinstance(target.get(key), list) else text(value)
         want[key] = value
+    # Without this list the Bambu Studio window goes back to the preset's own values when it opens the file.
+    want["different_settings_to_system"] = [";".join(changed["process"]), ";".join(changed["filament"]), ""]
     return {"machine": machine, "process": process, "filament": filament}, want
 
 
-def run(folder, models, presets):
+def list_changes(plate, changed):
+    """The command line leaves the list of changed settings empty, so write it into the finished file."""
+    name = "Metadata/project_settings.config"
+    fixed = plate.with_suffix(".tmp")
+    with ZipFile(plate) as old, ZipFile(fixed, "w", ZIP_DEFLATED) as new:
+        for item in old.infolist():
+            data = old.read(item)
+            if item.filename == name:
+                data = json.dumps(json.loads(data) | {"different_settings_to_system": changed}, indent=4)
+            new.writestr(item, data)
+    fixed.replace(plate)
+
+
+def run(folder, models, presets, changed):
     """Slice the models into folder/slice.3mf."""
     files = {}
     for kind, values in presets.items():
@@ -67,4 +85,5 @@ def run(folder, models, presets):
     if code or not (folder / "slice.3mf").is_file():
         tail = log.read_text(errors="replace").strip()[-600:]
         raise ValueError(f"Bambu Studio could not slice this (exit {code}). {tail}")
+    list_changes(folder / "slice.3mf", changed)
     return folder / "slice.3mf"
