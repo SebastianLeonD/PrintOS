@@ -221,7 +221,8 @@ function about(h, s, p) {
   const busy = p.job?.busy, a = el('div', 'acts'), job = (cls, name, text) => { const b = button(cls, name, () => { b.disabled = true; send(text); }); b.disabled = busy || !!p.chat; return b; };
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
   const came = p.versions?.length < 2 && p.log.find((l) => l.kind === 'added'); if (came) s.append(el('p', 'quiet', came.text));
-  if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
+  if (p.file && !busy && ['ready', 'printed'].includes(p.state)) { const b = button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => { b.disabled = true; b.textContent = 'Opening Bambu Studio'; const again = () => { b.disabled = false; b.textContent = 'Open in Bambu Studio'; };
+    ask('/api/open', { name: p.name, run: p.run }).then(() => setTimeout(again, 5000), (e) => { again(); oops(e); }); }); a.append(b); } // its window needs some seconds
   if (p.state === 'checked' && !busy) a.append(job('main', 'Get it ready to print', JOBS.ready));
   const stale = p.why?.length && p.why.every((w) => w.startsWith('The design or settings changed after')); // nothing to fix, only to slice
   if (p.state === 'blocked' && !stale && !busy) a.append(job(p.hand?.undo ? 'other' : 'main', 'Fix it', JOBS.fix(p)));

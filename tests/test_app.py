@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from app import chat, parts
+from app import bambu, chat, parts
 from app.__main__ import App, Server, handler
 from core import __main__ as printos
 
@@ -469,7 +469,7 @@ class Page(Served):
                 self.assertEqual(self.show()["away"], away)
 
     def test_only_a_handed_over_version_opens_for_printing(self):
-        with mock.patch("app.__main__.subprocess.run") as run:
+        with mock.patch("app.bambu.show") as show:
             self.assertEqual(self.ask("POST", "/api/open", dict(name="one"))[0], 400)
             self.run_of(self.one, 1, sha256=printos.hashlib.sha256(b"sliced").hexdigest())
             (self.home / "Prints").mkdir()
@@ -479,7 +479,22 @@ class Page(Served):
             for stale, code in ((["Slice again"], 400), ([], 200)):
                 with mock.patch.object(printos, "status", return_value=(printos.runs(self.one)[-1], stale, [])):
                     self.assertEqual(self.ask("POST", "/api/open", dict(name="one", run="run-0001"))[0], code)
-            self.assertEqual([c.args[0] for c in run.call_args_list], [["open", "-a", "BambuStudio", str(self.home / "Prints/01 One.3mf")]])
+            self.assertEqual([c.args for c in show.call_args_list], [(self.home / "Prints/01 One.3mf",)])
+
+    def test_bambu_studio_opens_once_for_a_file(self):
+        file = self.home / "01 One.3mf"
+        file.write_bytes(b"x")
+        os.utime(file, (time.time() - 60,) * 2)
+        row = lambda pid, ago, path: f" {pid} {time.strftime('%a %b %e %H:%M:%S %Y', time.localtime(time.time() - ago))}     /Applications/BambuStudio.app/Contents/MacOS/BambuStudio {path}\n"
+        start = ["open", "-n", "-a", "BambuStudio", "--args", str(file)]
+        for listed, front, last in (("", "", start), (row(7, 20, file), "true", None), (row(7, 20, file), "false", start), (row(7, 90, file), "true", start), (row(7, 20, f"{file}x") + row(8, 20, ""), "true", start)):
+            ran = []  # not open, open, gone meanwhile, open with what the file held before, open with something else
+            with mock.patch.object(bambu.subprocess, "run", lambda words, **_: ran.append(words) or mock.Mock(stdout=listed if words[0] == "ps" else front)):
+                bambu.show(file)
+            if last:
+                self.assertEqual(ran[-1], last)
+            else:
+                self.assertEqual((ran[-1][0], ran[-1][-1], len(ran)), ("osascript", "7", 2))
 
     def test_slicing_happens_once_at_a_time_and_says_why_it_failed(self):
         go = threading.Event()

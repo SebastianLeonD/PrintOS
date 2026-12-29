@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — "Open in Bambu Studio" seemed to do nothing
+- **Symptom:** the owner pressed it, saw an empty Bambu Studio or nothing, and pressed again. Seven copies were running.
+- **Root cause:** `open -a` starts Bambu Studio empty and hands the file over afterwards; it then starts a second copy for the file, behind the first. It took about 20 seconds and the button said nothing. The tests only checked the command, never what it did.
+- **Fix:** `app/bambu.py` starts one copy with the file (3 seconds), or brings the copy that has it to the front. The button says "Opening" and waits.
+
 ## 2026-12-29 — "Point at it" never gave an exact distance, and its tests passed
 - **Root cause:** the number of the model overwrote the direction of the side, both called `n`. The tests called the sums directly and never went through a tap. Two flats with a bend were also called round, with an invented radius.
 - **Fix:** the tests now tap through the real tool. Round needs four strips and every corner within 0.03 mm of the circle; sides that lean more than 0.06 degrees say "About"; two models have no distance. Found by a reviewer before it was live. The same review showed that importing `bd_warehouse` as a whole let a design script start programs: only its shapes, by name, are let through.
@@ -63,7 +68,3 @@
 - **Symptom:** of two notes written together one was lost, every time. Two handovers to one name, or two strength tests, could use each other's files.
 - **Root cause:** read, change, write without a lock, and fixed names for temporary files.
 - **Fix:** a lock around the log, and a temporary name for each command. Found separately by two reviewers.
-
-## 2026-12-29 — Strength used an outdated data sheet
-- **Root cause:** Bambu's old link still serves sheet V2.0 (39 and 35 MPa). V3.0 says 35 and 31.
-- **Fix:** 31 along and 14 across. A dated or versioned link is worth looking for.

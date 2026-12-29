@@ -20,7 +20,7 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import add, ar, lines, parts, pictures, shows, sizes, times, tries
+from app import add, ar, bambu, lines, parts, pictures, shows, sizes, times, tries
 from app.chat import Chat, kill
 from core import __main__ as printos
 from core import push
@@ -172,7 +172,8 @@ class App:
                 raise ValueError("There is a newer version by now. Look at it first, then open it")
             if shown["state"] not in ("ready", "printed") or not file:
                 raise ValueError("This version was not handed over for printing. Ask in the chat to make it ready")
-            subprocess.run(["open", "-a", "BambuStudio", str(file)], check=True, capture_output=True, timeout=30)
+            bambu.show(file)
+            return {}
         else:
             raise LookupError
         self.changed()

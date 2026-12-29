@@ -1,5 +1,9 @@
 # Older issues
 
+## 2026-12-29 — Strength used an outdated data sheet
+- **Root cause:** Bambu's old link still serves sheet V2.0 (39 and 35 MPa). V3.0 says 35 and 31.
+- **Fix:** 31 along and 14 across. A dated or versioned link is worth looking for.
+
 ## 2026-12-29 — A test with a deliberate break kept failing after the break was undone
 - **Root cause:** the file went back within the same second and at the same size, so Python kept using its cached copy of the broken one.
 - **Fix:** delete `__pycache__`, or run such tests with `PYTHONDONTWRITEBYTECODE=1`.
