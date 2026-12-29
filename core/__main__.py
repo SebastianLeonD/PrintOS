@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import math
+import operator
 import re
 import os
 import shutil
@@ -424,6 +425,34 @@ def ready(project, config, target, reason):
     print(f"Show the owner {folder / 'preview.png'}. After it prints, ask how it came out and record it with note --result.")
 
 
+def on_a_face(models):
+    """Poses that lay one of the large flat outside faces on the plate, largest first.
+    A face can lie on the plate when no corner of the model sticks out past it."""
+    faces = []
+    for model in models:
+        points, areas = stl.read(model), {}
+        for i in range(0, len(points), 3):
+            a, b, c = points[i:i + 3]
+            u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+            n = [u[k - 2] * v[k - 1] - u[k - 1] * v[k - 2] for k in range(3)]
+            if long := math.hypot(*n):
+                n = [k / long for k in n]
+                areas.setdefault(tuple(round(k, 2) for k in n), []).append((long / 2, n, a))
+        corners = set(points)
+        sides = sorted(((sum(t[0] for t in found), found) for found in areas.values()), key=lambda s: -s[0])
+        for whole, found in sides[:40]:  # shortcut: a part with 40 larger faces hidden inside loses the rest, raise it if one turns up
+            n = max(found)[1]
+            along = lambda p: sum(map(operator.mul, n, p))
+            out = max(map(along, corners))
+            if area := sum(t[0] for t in found if out - along(t[2]) < 0.05):
+                faces.append((area, n))
+    faces.sort(key=lambda f: -f[0])
+    # One strip of a round side has a like strip on both sides of it. Each lies as badly as the next, so none is worth a slice.
+    beside = lambda f: sum(f[0] / 2 < area < f[0] * 2 and 0.94 < sum(map(operator.mul, f[1], n)) < 0.9999 for area, n in faces)
+    flat = [f for f in faces if f[0] >= faces[0][0] / 10 and beside(f) < 2]
+    return [(round(math.degrees(math.atan2(0.0 - y, -z)), 2) + 0.0, round(math.degrees(math.atan2(x, math.hypot(y, z))), 2) + 0.0, 0) for _, (x, y, z) in flat]
+
+
 def orient(project, config, extra):
     presets, want = slicer.configure(profile(config), config["settings"])
     with TemporaryDirectory() as scratch:
@@ -441,12 +470,16 @@ def orient(project, config, extra):
         now = tuple(config["rotate"])
         same_side_up = [p for p in POSES if p != now and math.dist(strength.up(p), strength.up(now)) < 1e-6]
         poses = dict.fromkeys([now, *(p for p in POSES if p not in same_side_up), *extra])
+        tried = len(poses)
+        for pose in on_a_face(models):
+            if len(poses) < tried + 3 and all(math.dist(strength.up(p), strength.up(pose)) > 0.02 for p in poses):
+                poses[pose] = None
         with ThreadPoolExecutor(3) as pool:
             results = list(pool.map(attempt, poses))
-    print(f"{'rotate x,y,z':<16}{'minutes':>8}{'grams':>8}{'support g':>11}{'loose mm':>10}{'bridge mm':>11}{'steep mm':>10}  checks")
+    print(f"{'rotate x,y,z':<20}{'minutes':>8}{'grams':>8}{'support g':>11}{'loose mm':>10}{'bridge mm':>11}{'steep mm':>10}  checks")
     for pose, problems, facts in sorted(results, key=lambda r: (bool(r[1]), r[2].get("minutes", 1e9))):
         numbers = [facts.get(k, "-") for k in ("minutes", "grams", "support_grams", "loose_mm", "bridge_mm", "steep_mm")]
-        print(f"{','.join(map(str, pose)):<16}{numbers[0]:>8}{numbers[1]:>8}{numbers[2]:>11}{numbers[3]:>10}{numbers[4]:>11}{numbers[5]:>10}  "
+        print(f"{','.join(map(str, pose)):<20}{numbers[0]:>8}{numbers[1]:>8}{numbers[2]:>11}{numbers[3]:>10}{numbers[4]:>11}{numbers[5]:>10}  "
               + ("; ".join(problems)[:110] or "passed"))
     print("Layers are the weak direction: rule out poses where the load pulls layers apart. If speed and supports "
           "still disagree, ask the owner which matters. Then set rotate in project.json.")

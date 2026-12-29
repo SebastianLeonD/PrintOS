@@ -20,7 +20,7 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import add, lines, parts, pictures, shows, sizes, tries
+from app import add, lines, parts, pictures, shows, sizes, times, tries
 from app.chat import Chat, kill
 from core import __main__ as printos
 from core import push
@@ -28,7 +28,7 @@ from core import push
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/add.js": ("add.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/add.js": ("add.js", "text/javascript"), "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/try.js": ("try.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/times.js": ("times.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
          "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
@@ -224,6 +224,8 @@ def handler(app):
                     return self.reply(200, pictures.read(q["id"]), "image/png" if q["id"].endswith("png") else "image/jpeg")
                 if body is None and url.path == "/api/lines":
                     return self.reply(200, lines.packed(q.get("name", ""), q.get("run", "")), "application/octet-stream", packed=True)
+                if body is None and url.path == "/api/times":
+                    return self.reply(200, times.of(q.get("name", ""), q.get("run", "")))
                 if body is not None and url.path == "/api/try":  # changes nothing, and is large
                     return self.reply(200, tries.work_out(body.get("name", ""), body), packed=True)
                 self.reply(200, app.get(url.path, q) if body is None else app.post(url.path, body))
