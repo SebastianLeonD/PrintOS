@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 
 import test_project
-from core.strength import across, along, compare, up
+from core import stl
+from core.strength import across, along, compare, picture, up
 
 DECK = """*NODE, NSET=NALL
 1, 0, 0, 0
@@ -102,6 +103,35 @@ class BesideHeldFaces(unittest.TestCase):
                 self.assertEqual((results[0][3], left_out), (first, beside))
 
 
+class Picture(unittest.TestCase):
+    def drawn(self, pose, deck=DECK, dat=DAT):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "ccx.inp").write_text(deck)
+            (Path(d) / "ccx.dat").write_text(dat.replace("         1  9.0E+09  9.0E+09  9.0E+09", "".join(f"         {n}  0.0E+00  0.0E+00  {n}.0E-01\n" for n in range(1, 10))))
+            return picture(Path(d), pose, (31, 14))
+
+    def test_each_place_says_how_many_times_stronger_it_is(self):
+        # 4 MPa along Z. Standing: 14 / 4 between layers. On its side: 31 / 4 in the plastic. The upper body is held: unknown.
+        for pose, times, tip, middle in (((0, 0, 0), 3.5, [0, 0, 8], [2, 2, 2]), ((90, 0, 0), 7.75, [0, -8, 0], [2, -2, 2])):
+            with self.subTest(pose):
+                got = self.drawn(pose)
+                by_place = dict(zip(map(tuple, got["points"]), got["times"]))
+                self.assertEqual(len(by_place), 8)
+                self.assertEqual((by_place[tuple(tip)], list(by_place.values()).count(times), list(by_place.values()).count(None)), (times, 4, 4))
+                self.assertEqual(got["weakest"]["place"], middle)
+                n = got["points"].index(tip)  # node 4 moves 0.4 mm along the model's Z, so along -Y once it lies on its side
+                self.assertEqual(got["bends"][n], [0, 0, .4] if pose == (0, 0, 0) else [0, -.4, 0])
+
+    def test_only_the_outside_and_the_right_way_round(self):
+        more = DECK.replace("*ELEMENT", "9, 8, 8, 8\n*ELEMENT").replace("*NSET", "3, 2, 3, 4, 9, 9, 9, 9, 9, 9, 9\n*NSET")
+        dat = DAT.replace("\n total", "".join(f"         3   {i}  0.0E+00  0.0E+00  7.0E+00  0.0E+00  0.0E+00  0.0E+00\n" for i in range(1, 5)) + "\n total")
+        got = self.drawn((0, 0, 0), more, dat)
+        self.assertEqual(len(got["faces"]), 10)  # three bodies of four sides, less the shared wall counted twice
+        # 8 x 8 x 8 / 6 for each corner body, and a third of the cube for the one between: 85.33 + 85.33 + 170.67
+        self.assertAlmostEqual(stl.volume([got["points"][n] for three in got["faces"] for n in three]), 1024 / 3, places=3)
+        self.assertEqual(sorted(filter(None, got["times"])), [2, 2, 2, 2, 3.5])  # a point is as weak as the weaker side of it
+
+
 class Command(test_project.Workbench):
     def setUp(self):
         super().setUp()
@@ -145,6 +175,18 @@ class Command(test_project.Workbench):
         self.assertTrue(list(self.p.glob("runs/*/strength/load/result.json")))
         self.assertRegex(self.run_("strength", "clip.step", "load.json", "--limits=40,2", PATH=self.path), r"0,0,0 +0\.5  between")
         self.run_("status")
+
+    def test_the_app_gets_the_same_answer(self):
+        (self.root / "dat").write_text(DAT.replace("         1  9.0E+09  9.0E+09  9.0E+09", "\n".join(f"  {n}  0.0  0.0  0.0" for n in range(1, 9))))
+        self.ready_to_test()
+        self.run_("strength", "clip.step", "load.json", PATH=self.path)
+        kept = json.loads((self.p / "runs/run-0001/strength/load/strain.json").read_text())
+        self.assertEqual((kept["holds"], kept["where"], min(filter(None, kept["times"]))), (3.5, "between layers", 3.5))
+
+    def test_the_answer_stands_when_the_picture_can_not_be_made(self):
+        self.ready_to_test()  # this solver file has the bend of one point only
+        self.assertIn("cannot show this in colours", self.run_("strength", "clip.step", "load.json", PATH=self.path))
+        self.assertIn("3.5 times what load.json needs", self.page())
 
     def test_just_under_three_does_not_read_as_three(self):
         (self.root / "dat").write_text(DAT.replace("4.0E+00", "4.7E+00"))  # 14 / 4.7 = 2.979

@@ -64,10 +64,63 @@ def stresses(path):
             yield int(element), tuple(map(float, values[:6]))
 
 
+def bends(path):
+    """{node: how far it moves, in mm}"""
+    found, reading = {}, False
+    for line in path.read_text().splitlines():
+        if re.match(r"\s*[a-z]", line):
+            reading = line.strip().startswith("displacements")
+        elif reading and line.strip():
+            node, *values = line.split()
+            found[int(node)] = tuple(map(float, values[:3]))
+    return found
+
+
+def frame(degrees):
+    """X, Y and Z as it prints, each seen from the unturned model."""
+    origin, *axes = stl.turn([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], degrees)
+    return [[a[i] - origin[i] for a in axes] for i in range(3)]
+
+
 def up(degrees):
     """The direction across the layers, seen from the unturned model."""
-    origin, *axes = stl.turn([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], degrees)
-    return [a[2] - origin[2] for a in axes]
+    return frame(degrees)[2]
+
+
+def picture(folder, pose, limits):
+    """What the app draws: the surface as it prints, how far each point bends, and how many times stronger than needed it is there.
+
+    A point is as weak as the weakest element touching it, so the surface never looks better than the answer of `compare`.
+    None is for points that only touch elements `compare` leaves out.
+    """
+    nodes, elements, held = deck(folder / "ccx.inp")
+    skipped, turned, moved = left_out(nodes, elements, held), frame(pose), bends(folder / "ccx.dat")
+    times = {}
+    for e, s in stresses(folder / "ccx.dat"):
+        if e not in skipped:
+            times[e] = min(times.get(e, 99), *(limit / stress for limit, stress in ((limits[0], along(s)), (limits[1], across(s, turned[2]))) if stress))
+    walls, weak = {}, {}
+    for e, corners in elements.items():
+        for n in corners if e in times else ():
+            weak[n] = min(weak.get(n, 99), times[e])
+        for i in range(4):
+            three = corners[:i] + corners[i + 1:]
+            walls.setdefault(tuple(sorted(three)), []).append((three, corners[i]))
+    faces = []
+    for (three, inner), *twin in walls.values():
+        if not twin:  # a wall between two elements is inside
+            a, b, c, d = (nodes[n] for n in (*three, inner))
+            u, v, w = ([q - p for p, q in zip(a, x)] for x in (b, c, d))
+            inward = sum(w[i] * (u[i - 2] * v[i - 1] - u[i - 1] * v[i - 2]) for i in range(3)) > 0
+            faces.append(three[::-1] if inward else three)
+    used = {n: i for i, n in enumerate(dict.fromkeys(n for three in faces for n in three))}
+
+    def laid(p):
+        return [round(sum(a * b for a, b in zip(row, p)), 5) for row in turned]
+    worst = min(times, key=times.get)
+    middle, drift = ([sum(of[n][i] for n in elements[worst]) / 4 for i in range(3)] for of in (nodes, moved))
+    return dict(points=[laid(nodes[n]) for n in used], bends=[laid(moved[n]) for n in used], faces=[[used[n] for n in three] for three in faces],
+                times=[weak.get(n) and round(weak[n], 3) for n in used], weakest=dict(place=laid(middle), bends=laid(drift)))
 
 
 def across(s, n):
@@ -84,13 +137,12 @@ def along(s):
     return math.sqrt(((xx - yy) ** 2 + (yy - zz) ** 2 + (zz - xx) ** 2) / 2 + 3 * (xy * xy + xz * xz + yz * yz))
 
 
-def compare(folder, poses, limits):
-    """For each pose: (times stronger than the load needs, 'between layers' or 'in the plastic', MPa, place).
+def middles(nodes, elements):
+    return {e: tuple(sum(nodes[c][i] for c in corners) / 4 for i in range(3)) for e, corners in elements.items()}
 
-    Also the highest stress left out beside the held faces.
-    """
-    nodes, elements, held = deck(folder / "ccx.inp")
-    middle = {e: tuple(sum(nodes[c][i] for c in corners) / 4 for i in range(3)) for e, corners in elements.items()}
+
+def left_out(nodes, elements, held):
+    """The elements beside held faces, where the peaks are false."""
     grid = {}
     for n in held:
         grid.setdefault(tuple(math.floor(v / NEAR) for v in nodes[n]), []).append(nodes[n])
@@ -99,7 +151,16 @@ def compare(folder, poses, limits):
         x, y, z = (math.floor(v / NEAR) for v in p)
         return any(math.dist(p, q) < NEAR for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1)
                    for q in grid.get((x + a, y + b, z + c), ()))
-    skipped = {e for e, p in middle.items() if beside_held(p) or held.intersection(elements[e])}
+    return {e for e, p in middles(nodes, elements).items() if beside_held(p) or held.intersection(elements[e])}
+
+
+def compare(folder, poses, limits):
+    """For each pose: (times stronger than the load needs, 'between layers' or 'in the plastic', MPa, place).
+
+    Also the highest stress left out beside the held faces.
+    """
+    nodes, elements, held = deck(folder / "ccx.inp")
+    middle, skipped = middles(nodes, elements), left_out(nodes, elements, held)
     everything = list(stresses(folder / "ccx.dat"))
     # Every element is worked out at four points. Fewer means the solver stopped early, perhaps before the worst one.
     if sorted(e for e, _ in everything) != sorted(e for e in elements for _ in range(4)) or not all(
