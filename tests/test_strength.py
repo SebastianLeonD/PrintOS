@@ -5,10 +5,12 @@ import math
 import random
 import re
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
 import test_project
-from core.strength import across, along, up
+from core.strength import across, along, compare, up
 
 DECK = """*NODE, NSET=NALL
 1, 0, 0, 0
@@ -86,6 +88,18 @@ class Layers(unittest.TestCase):
         for _ in range(200):
             s, a = [rng.uniform(-9, 9) for _ in range(6)], rng.uniform(-180, 180)
             self.assertAlmostEqual(across(s, up((a, 0, 0))), across(s, up((a + 180, 0, 0))), places=6)
+
+
+class BesideHeldFaces(unittest.TestCase):
+    def test_two_millimetres_are_left_out_and_reported(self):
+        # Element 1 has its middle at (2, 2, 2). A held point 1.9 mm away hides it, one 2.1 mm away does not.
+        for gap, first, beside in ((1.9, 99, 4), (2.1, 4, 0)):
+            with self.subTest(gap), tempfile.TemporaryDirectory() as d:
+                held = DECK.split("*NSET")[0].replace("*ELEMENT", f"9, 2, 2, {2 - gap}\n*ELEMENT") + "*NSET, NSET=NHELD\n9\n"
+                (Path(d) / "ccx.inp").write_text(held)
+                (Path(d) / "ccx.dat").write_text(DAT.replace("9.9E+01", "3.0E+00") if gap > 2 else DAT)
+                results, left_out = compare(Path(d), [(0, 0, 0)], (37, 16))
+                self.assertEqual((results[0][3], left_out), (first, beside))
 
 
 class Command(test_project.Workbench):
