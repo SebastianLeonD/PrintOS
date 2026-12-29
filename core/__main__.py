@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from core import slicer, stl, strength
+from core import motion, slicer, stl, strength
 from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -507,6 +507,10 @@ def arguments(argv):
     sub.add_argument("step", help="STEP file the design script writes")
     sub.add_argument("study", help="study file in inputs/, see skills/fea/SKILL.md")
     sub.add_argument("--limits", metavar="ALONG,ACROSS", help="strength in MPa along and across the layers")
+    sub = add("motion", "check that moving parts keep their gap through the whole movement")
+    sub.add_argument("script", help="design script in inputs/ that holds the joints")
+    sub.add_argument("model", help="its @model function that returns the whole mechanism")
+    sub.add_argument("--gap", type=float, default=0.2, metavar="MM", help="smallest gap wanted per side, 0.2 unless given")
     sub = add("ready", "copy a passing slice to where the owner prints from")
     sub.add_argument("target", type=Path)
     sub.add_argument("--override", metavar="REASON", help="the owner's own reason. They must also confirm on screen")
@@ -543,6 +547,14 @@ def main(argv=None):
                 run=args.result and handed_over(project)[0] or latest)
         if args.command == "strength":
             test_strength(project, config, args.step, args.study, args.limits and [float(v) for v in args.limits.split(",")])
+        if args.command == "motion":
+            folder, stale, _ = status(project, config)
+            if stale:
+                raise ValueError("\n".join(stale))
+            said, clear = motion.test(folder, args.script, args.model, args.gap)
+            log(project, kind="motion", run=folder.name, text=said)
+            if not clear:
+                raise ValueError(said)
         if args.command == "ready":
             ready(project, config, args.target.resolve(), args.override)
     finally:
