@@ -165,14 +165,7 @@ class App:
         elif path == "/api/phone":
             self.set_phone(bool(body.get("on")))
         elif path == "/api/open":
-            project = parts.folder_of(name)
-            shown = parts.show(name)
-            file = parts.handed(project, project / "runs" / shown["run"]) if shown.get("run") else None
-            if shown.get("run") != body.get("run"):
-                raise ValueError("There is a newer version by now. Look at it first, then open it")
-            if shown["state"] not in ("ready", "printed") or not file:
-                raise ValueError("This version was not handed over for printing. Ask in the chat to make it ready")
-            bambu.show(file)
+            bambu.show(parts.to_print(name, body.get("run")))
             return {}
         else:
             raise LookupError
@@ -219,6 +212,8 @@ def handler(app):
                 q = {k: v[0] for k, v in parse_qs(url.query).items()}
                 if body is None and url.path == "/api/model":
                     return self.reply(200, parts.model(q.get("name", ""), q.get("run", ""), int(q.get("n", 0))), "model/stl")
+                if body is None and url.path == "/api/file":  # for Bambu Studio on another Mac
+                    return self.reply(200, parts.to_print(q.get("name", ""), q.get("run", "")).read_bytes(), "model/3mf")
                 if body is None and url.path == "/api/ar":
                     return self.reply(200, ar.file(q.get("name", ""), q.get("run", "")), "model/vnd.usdz+zip")
                 if body is None and url.path == "/api/picture":  # only one that stands in that chat

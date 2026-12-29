@@ -1,16 +1,18 @@
 import AppKit
+import CryptoKit
 import WebKit
 
 // PrintOS in a window of its own. It starts the server, shows its page, and ends it when you quit.
 // Built with an address, it shows the PrintOS of another Mac instead and starts nothing.
-@main final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+@main final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     var window: NSWindow!, web: WKWebView!, home: URL?, title: NSKeyValueObservation?
     let server = Process(), keep = Pipe(), said = Pipe()
 
     static func main() { let app = NSApplication.shared, it = App(); app.delegate = it; app.setActivationPolicy(.regular); withExtendedLifetime(it) { app.run() } }
 
     func applicationDidFinishLaunching(_: Notification) {
-        web = WKWebView(frame: .zero); web.navigationDelegate = self; web.uiDelegate = self
+        let own = WKWebViewConfiguration(); own.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "bambu")
+        web = WKWebView(frame: .zero, configuration: own); web.navigationDelegate = self; web.uiDelegate = self
         web.underPageBackgroundColor = NSColor(red: 0.169, green: 0.380, blue: 0.322, alpha: 1)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "PrintOS"; window.appearance = NSAppearance(named: .aqua); window.backgroundColor = web.underPageBackgroundColor
@@ -63,6 +65,27 @@ import WebKit
     func webView(_: WKWebView, runOpenPanelWith wanted: WKOpenPanelParameters, initiatedByFrame _: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = wanted.allowsMultipleSelection
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
+    }
+    // The page of another Mac hands over a file to print: Bambu Studio opens here, one copy for each file, started with it (see app/bambu.py).
+    func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == home?.host, let given = message.body as? [String: String],
+              let name = given["name"].map({ ($0 as NSString).lastPathComponent }), name.hasSuffix(".3mf"), !name.hasPrefix("."), let data = given["data"].flatMap({ Data(base64Encoded: $0) }) else { return replyHandler(nil, "That is not a file to print") }
+        guard let bambu = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.bambulab.bambu-studio") else { return replyHandler(nil, "Bambu Studio is not on this Mac") }
+        let mark = SHA256.hash(data: data).prefix(6).map { String(format: "%02x", $0) }.joined()
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".printos/opened/\(mark)"), file = folder.appendingPathComponent(name)
+        if let there = running("MacOS/BambuStudio \(file.path)") { there.activate(options: [.activateAllWindows]); return replyHandler(true, nil) }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) } // what was saved from Bambu Studio since is kept
+        } catch { return replyHandler(nil, error.localizedDescription) }
+        let how = NSWorkspace.OpenConfiguration(); how.arguments = [file.path]; how.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bambu, configuration: how) { _, error in DispatchQueue.main.async { replyHandler(error == nil, error?.localizedDescription) } }
+    }
+    func running(_ words: String) -> NSRunningApplication? {
+        let ps = Process(), out = Pipe(); ps.executableURL = URL(fileURLWithPath: "/bin/ps"); ps.arguments = ["-axo", "pid=,command="]; ps.standardOutput = out
+        guard (try? ps.run()) != nil else { return nil }
+        let line = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").first { $0.hasSuffix(words) }
+        return line.flatMap { $0.split(separator: " ").first }.flatMap { pid_t($0) }.flatMap { NSRunningApplication(processIdentifier: $0) }
     }
     func webViewWebContentProcessDidTerminate(_: WKWebView) { reload() }
 

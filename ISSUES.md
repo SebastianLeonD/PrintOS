@@ -2,9 +2,9 @@
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
 ## 2026-12-29 — "Open in Bambu Studio" seemed to do nothing
-- **Symptom:** the owner pressed it, saw an empty Bambu Studio or nothing, and pressed again. Seven copies were running.
-- **Root cause:** `open -a` starts Bambu Studio empty and hands the file over afterwards; it then starts a second copy for the file, behind the first. It took about 20 seconds and the button said nothing. The tests only checked the command, never what it did.
-- **Fix:** `app/bambu.py` starts one copy with the file (3 seconds), or brings the copy that has it to the front. The button says "Opening" and waits.
+- **Symptom:** the owner pressed it and saw nothing, and pressed again. Twelve copies were running, on the other Mac.
+- **Root cause:** the owner sat at the second Mac, whose window only shows the first Mac's page; the file opened on the first. Also `open -a` starts Bambu Studio empty and hands the file over afterwards, which starts one more copy for each press. The first fix saw only that second fault, because nobody asked which Mac the owner was at.
+- **Fix:** the page knows whether it is shown on another Mac. The window there fetches the file (`/api/file`), keeps it in `~/.printos/opened` and starts Bambu Studio itself. A browser downloads the file; a phone says "Open on your Mac". On the first Mac `app/bambu.py` starts one copy with the file. Both bring an open copy to the front. After a change of `PrintOS.swift`, build the window for both Macs again.
 
 ## 2026-12-29 — "Point at it" never gave an exact distance, and its tests passed
 - **Root cause:** the number of the model overwrote the direction of the side, both called `n`. The tests called the sums directly and never went through a tap. Two flats with a bend were also called round, with an invented radius.

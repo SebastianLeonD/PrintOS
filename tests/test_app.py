@@ -471,6 +471,7 @@ class Page(Served):
     def test_only_a_handed_over_version_opens_for_printing(self):
         with mock.patch("app.bambu.show") as show:
             self.assertEqual(self.ask("POST", "/api/open", dict(name="one"))[0], 400)
+            self.assertEqual(self.ask("GET", "/api/file?name=one&run=")[0], 400)
             self.run_of(self.one, 1, sha256=printos.hashlib.sha256(b"sliced").hexdigest())
             (self.home / "Prints").mkdir()
             (self.home / "Prints/01 One.3mf").write_bytes(b"sliced")
@@ -479,6 +480,9 @@ class Page(Served):
             for stale, code in ((["Slice again"], 400), ([], 200)):
                 with mock.patch.object(printos, "status", return_value=(printos.runs(self.one)[-1], stale, [])):
                     self.assertEqual(self.ask("POST", "/api/open", dict(name="one", run="run-0001"))[0], code)
+                    got = self.ask("GET", "/api/file?name=one&run=run-0001")  # for a window on another Mac
+                    self.assertEqual(got if code == 200 else got[0], (200, b"sliced") if code == 200 else 400)
+                    self.assertEqual(self.ask("GET", "/api/file?name=one&run=run-0001", X_Key="x")[0], 403)
             self.assertEqual([c.args for c in show.call_args_list], [(self.home / "Prints/01 One.3mf",)])
 
     def test_bambu_studio_opens_once_for_a_file(self):

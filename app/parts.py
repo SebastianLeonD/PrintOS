@@ -81,6 +81,17 @@ def handed(project, folder):
     return next((p for p in places if p.is_file() and printos.digest(p) == printos.record(folder).get("sha256")), None)
 
 
+def to_print(name, run):
+    """The handed over file of the version the owner is looking at."""
+    project, shown = folder_of(name), show(name)
+    file = handed(project, project / "runs" / shown["run"]) if shown.get("run") else None
+    if shown.get("run") != run:
+        raise ValueError("There is a newer version by now. Look at it first, then open it")
+    if shown["state"] not in ("ready", "printed") or not file:
+        raise ValueError("This version was not handed over for printing. Ask in the chat to make it ready")
+    return file
+
+
 def show(name):
     project = folder_of(name)
     said = dict(name=name, title=name.replace("-", " ").capitalize(), job=jobs.get(name))
