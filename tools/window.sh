@@ -16,6 +16,7 @@ cat > "$app/Contents/Info.plist" <<P
   <key>CFBundleIconFile</key><string>icon</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string><key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSDocumentsFolderUsageDescription</key><string>Your designs are in there. Without it PrintOS can show and change nothing.</string>
   <key>PrintOSFolder</key><string>$(xml "$PWD")</string><key>PrintOSPython</key><string>$(xml "$python")</string>
   <key>PrintOSPath</key><string>$(xml "$path:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin")</string>
 </dict></plist>
