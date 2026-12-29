@@ -3,7 +3,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## Folder map
 - `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
-- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas.
+- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
 - `graphify-out/`: optional map of how notes, skills and code connect, redrawn by Graphify on every commit, never published.
 - `profiles/`: printer, process, filament, plate and colour, by Bambu Studio preset name.
 - `knowledge/`: short notes with sources. `integrations/`: the MCP server and other projects.
@@ -26,6 +26,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **Strength across layers is taken as 16 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
 
 ## Known limits
+- `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
 - An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.
 - A part the slicer lists but prints nothing for is not noticed unless it is the only part. Look at the preview.
 - Lengths are measured in steps of 0.4 mm, so a line within that of a limit can fall either way.
