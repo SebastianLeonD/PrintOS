@@ -4,6 +4,7 @@ Clearances and magnet holes: [fits.md](fits.md).
 ## Snap fit
 - 0.5 mm clearance for FDM (per side or total not stated); beam 1 mm+ thick at the root,
   hook overlap 1 mm+, width 5 mm+ [SNAP]
+- Will the hook survive, and how hard does it push: `clip` command, [clips.md](clips.md).
 - Print the beam flat, layers along it [ORI]. Fillet the root; add walls or infill there [INF]
 
 ## Dovetail / sliding joint

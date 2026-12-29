@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from core import heat, motion, slicer, stl, strength
+from core import clip, heat, motion, slicer, stl, strength
 from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -526,6 +526,16 @@ def arguments(argv):
     where.add_argument("--box", metavar="X,Y,Z", help="closed box, outside size in mm, with the heat loose inside")
     where.add_argument("--plate", metavar="X,Y", help="wall in mm that something hot touches in the middle")
     sub.add_argument("--touch", metavar="MM", help="with --plate: how wide the hot spot is")
+    sub = add("clip", "estimate whether a snap hook survives, and how hard it pushes in and pulls out", project=False)
+    sub.add_argument("material", help="PLA, the only one looked up")
+    sub.add_argument("--beam", required=True, metavar="L,T,W", help="mm from root to catch, thickness in the bending direction, width")
+    sub.add_argument("--fillet", required=True, metavar="MM", help="radius at the root, 0 if sharp")
+    sub.add_argument("--overlap", required=True, metavar="MM", help="how far one hook sticks out past its beam")
+    sub.add_argument("--play", required=True, metavar="MM", help="gap per side between beam and socket")
+    sub.add_argument("--lead", required=True, type=float, metavar="DEGREES", help="slope of the lead-in from the push direction")
+    sub.add_argument("--catch", required=True, type=float, metavar="DEGREES", help="slope of the catch face, 90 if square")
+    sub.add_argument("--arms", required=True, type=int, help="how many hooks bend at once")
+    sub.add_argument("--layers", required=True, choices=clip.TAKES, help="along: beam printed lying down. across: standing up")
     add("search", "answer a question from the notes, skills and past projects", project=False).add_argument("words", nargs="+")
     return parser.parse_args(argv)
 
@@ -536,6 +546,8 @@ def main(argv=None):
         return search(args.words)
     if args.command == "heat":
         return heat.answer(args)
+    if args.command == "clip":
+        return clip.answer(args)
     project = args.project.resolve()
     if project.is_relative_to(ROOT):
         raise ValueError("Keep projects outside the PrintOS folder, which is public")
