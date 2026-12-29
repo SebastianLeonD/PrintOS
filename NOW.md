@@ -18,7 +18,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
-1. Measure the printer: a fit test is being printed, and a test of layer strength is ready. Put its answers in `core/strength.py` and `knowledge/fits.md`, marked as one printer.
+1. Finish measuring the printer: upright gaps are in `knowledge/fits.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
 2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
 3. Lighter shapes from strength results.
 4. Rebuild a part from photos and a few measurements.

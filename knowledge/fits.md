@@ -4,6 +4,13 @@ Use when: choosing a tolerance or clearance for parts that must press, slide, tu
 "Per side" = gap on each face (radial). "Total" = hole diameter minus pin diameter (= 2 x per side).
 No universal values exist: printer, filament and pose change them [SNAP]. Always run the coupon first.
 
+## Measured gaps: one A1, 0.4 mm nozzle, generic white PLA
+Upright 8 mm pin in upright holes 10 mm deep, 0.2 mm layers, 4 walls, no hole compensation, tried by hand. One print, so use it to start and still test.
+- Press fit, stays put: 0.05 mm per side goes in only with a hard push. 0.10 starts freely, then jams.
+- Sliding, close: 0.15 mm per side slides and scrapes all round.
+- Moving freely: 0.20 mm per side, already loose. 0.30 and more visibly wobbles.
+- Not covered: holes lying on their side, parts printed together, snap fits, other filament. Use the values below for those.
+
 ## Starting values (FDM)
 - Press fit, printed to printed: no source found, test it. Coupon 0.0 to 0.15 mm per side.
 - Snug, removable by hand: no source found, test it. Coupon 0.1 to 0.25 mm per side.
