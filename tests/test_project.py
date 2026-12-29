@@ -365,7 +365,7 @@ class Sizes(Workbench):
     BLOCK = box((0, 40), (0, 20), (0, 10)) + box((5, 13), (6, 11), (2, 8), inside_out=True)
 
     def ask(self, *sizes, ok=True):
-        self.config(sizes=list(sizes))
+        self.config(sizes=[{"in" if k == "inside" else k: v for k, v in size.items()} for size in sizes])  # "in" is a Python word
         return self.run_("slice", "--why", "x", ok=ok)
 
     def setUp(self):
@@ -375,9 +375,9 @@ class Sizes(Workbench):
 
     def test_right_sizes_pass_and_are_shown(self):
         said = self.ask(dict(what="length", mm=40, along="X"), dict(what="depth", mm=20, along="Y"),
-                        dict(what="hollow", mm=8, along="X", at=[9, 8, 5]), dict(what="hollow deep", mm=5, along="Y", at=[9, 8, 5]),
-                        dict(what="hollow high", mm=6, along="Z", at=[9, 8, 5]),
-                        dict(what="wall", mm=5, along="X", at=[2, 8, 5]), dict(what="floor", mm=2, along="Z", at=[9, 8, 1]))
+                        dict(what="hollow", mm=8, along="X", inside="gap", at=[9, 8, 5]), dict(what="hollow deep", mm=5, along="Y", inside="gap", at=[9, 8, 5]),
+                        dict(what="hollow high", mm=6, along="Z", inside="gap", at=[9, 8, 5]),
+                        dict(what="wall", mm=5, along="X", inside="plastic", at=[2, 8, 5]), dict(what="floor", mm=2, along="Z", inside="plastic", at=[9, 8, 1]))
         for line in ("length: asked 40 mm, measured 40.00 mm along X (whole model)", "hollow: asked 8 mm, measured 8.00 mm along X (gap)",
                      "wall: asked 5 mm, measured 5.00 mm along X (plastic)", "floor: asked 2 mm, measured 2.00 mm along Z (plastic)"):
             self.assertIn(line, said)
@@ -387,11 +387,11 @@ class Sizes(Workbench):
         # A corner cut from a cube, 12 mm along each edge: its sloping side is where x + y + z = 12.
         a, b, c, d = (0, 0, 0), (12, 0, 0), (0, 12, 0), (0, 0, 12)
         stl.write(self.p / "inputs/clip.stl", [a, c, b, a, b, d, a, d, c, b, c, d])
-        self.ask(dict(what="x", mm=7, along="X", at=[1, 3, 2], within=0.01, model="clip.stl"),
-                 dict(what="y", mm=9, along="Y", at=[1, 3, 2], within=0.01), dict(what="z", mm=8, along="Z", at=[1, 3, 2], within=0.01))
+        self.ask(dict(what="x", mm=7, along="X", inside="plastic", at=[1, 3, 2], within=0.01, model="clip.stl"),
+                 dict(what="y", mm=9, along="Y", inside="plastic", at=[1, 3, 2], within=0.01), dict(what="z", mm=8, along="Z", inside="plastic", at=[1, 3, 2], within=0.01))
 
     def test_wrong_sizes_block(self):
-        hole = dict(what="hollow", along="X", at=[9, 8, 5])
+        hole = dict(what="hollow", along="X", inside="gap", at=[9, 8, 5])
         said = self.ask(dict(what="length", mm=40, along="X"), hole | dict(mm=8.2), ok=False)
         self.assertIn("hollow: asked 8.2 mm, measured 8.00 mm", said)
         self.assertNotIn("length", said)
@@ -402,8 +402,8 @@ class Sizes(Workbench):
         self.ask(hole | dict(mm=7.9))
         self.ask(hole | dict(mm=8.2, within=0.2))
         self.ask(hole | dict(mm=8.05, within=0.02), ok=False)
-        self.assertIn("no surface on both sides", self.ask(hole | dict(mm=8, at=[60, 8, 5]), ok=False))
-        self.assertIn("lies on a surface", self.ask(hole | dict(mm=8, at=[5, 8, 5]), ok=False))
+        self.assertIn("no surface on both sides", self.ask(hole | dict(mm=8, inside="gap", at=[60, 8, 5]), ok=False))
+        self.assertIn("lies on a surface", self.ask(hole | dict(mm=8, inside="gap", at=[5, 8, 5]), ok=False))
 
     def test_sizes_are_measured_before_turning_and_on_the_named_model(self):
         stl.write(self.p / "inputs/other.stl", box((0, 7), (0, 7), (0, 7)))
@@ -425,7 +425,24 @@ class Sizes(Workbench):
         self.config(sizes="40", models=[])
         self.assertIn("sizes in project.json must be", self.run_("slice", "--why", "x", ok=False))
         self.config(sizes=[good])
-        self.assertIn("sizes in project.json must be", self.run_("slice", "--why", "x", ok=False))
+        self.assertIn("List the model files", self.run_("slice", "--why", "x", ok=False))
+        self.run_("note", "sizes come before models, as the design skill says")
+
+    def test_a_hole_is_not_the_same_as_plastic(self):
+        solid = dict(what="hole", mm=20, along="Y", at=[30, 8, 5])
+        self.assertIn("Expected gap", self.ask(solid | dict(inside="gap"), ok=False))
+        self.assertIn("Say what is there", self.ask(solid, ok=False))
+        self.ask(solid | dict(inside="plastic"))
+
+    def test_bodies_that_touch_or_overlap_count_as_one(self):
+        for second in ((4, 10), (2, 10)):
+            stl.write(self.p / "inputs/clip.stl", box((0, 4), (0, 5), (0, 5)) + box(second, (0, 5), (0, 5)))
+            for x in (1, 3, 6):
+                self.ask(dict(what="bar", mm=10, along="X", at=[x, 2, 2], inside="plastic", within=0.01))
+        stl.write(self.p / "inputs/clip.stl", box((0, 4), (0, 5), (0, 5)) + box((4.2, 10), (0, 5), (0, 5)))
+        self.ask(dict(what="gap", mm=0.2, along="X", at=[4.1, 2.5, 2.5], inside="gap", within=0.01))
+        stl.write(self.p / "inputs/clip.stl", box((0, 4), (0, 5), (0, 5))[:-6])  # the top is missing
+        self.assertIn("not closed", self.ask(dict(what="x", mm=5, along="Z", at=[2, 2, 2], inside="plastic"), ok=False))
 
 
 class Search(unittest.TestCase):

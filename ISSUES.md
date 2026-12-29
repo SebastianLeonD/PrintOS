@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — The size check could pass a hole that was solid plastic
+- **Symptom:** "hole, 8 mm" passed inside a solid 8 mm block. A bar made of two touching bodies measured as one of them. Sizes written before the models blocked every command.
+- **Root cause:** only the number was compared, the nearest surface was taken as the end, and `load` wanted the model to exist already.
+- **Fix:** every measured point states `gap` or `plastic`, bodies are counted along the line, and sizes may come first. Found by a reviewer that had not written it.
+
 ## 2026-12-28 — Bambu Studio threw away our settings when it opened the file
 - **Symptom:** a checked file (4 walls, 20% infill, 13.7 g) became 2 walls, 15% and 9.7 g when sliced in the window.
 - **Root cause:** the command line leaves `different_settings_to_system` empty, and the window then returns to the preset's values. The checks read the file, never what the window makes of it.

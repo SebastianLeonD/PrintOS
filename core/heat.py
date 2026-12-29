@@ -134,9 +134,9 @@ def answer(args):
             limit = float(args.material)
         except ValueError:
             limit = 0
-        if not 30 <= limit <= 300:
+        if not 30 <= limit <= 180:  # nozzle temperatures start near 190
             raise ValueError(f"Unknown when {args.material} softens. Give PLA, PETG, or the lowest heat deflection "
-                             "temperature in C on the filament's data sheet")
+                             "temperature in C on the filament's data sheet, not the nozzle temperature")
     watts = pair(args.watts, 0.001, 1000, "--watts")
     room = pair(args.room, -40, 150, "--room")
     [wall] = lengths(args.wall, 1, "--wall", 0.4)
@@ -186,4 +186,5 @@ def answer(args):
     print("Not counted: sun, " + ("vents, a cupboard or a second blocked face, and anything hot that touches the wall or sits "
                                  "close to it (use --plate for that)." if args.box else
                                  "other heat sources, and the edge if the spot is not in the middle."))
+    print("Assumes at least 15% infill: emptier or hollow walls run hotter.")
     print("These are the sizes you typed, not read from the model. An estimate: measure the first print while it runs.")

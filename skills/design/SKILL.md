@@ -3,8 +3,8 @@ name: design
 description: Create or change a printable object. Use for any request to make, model, resize or modify a physical part.
 ---
 1. Write down what it must do, the sizes that matter in mm, where force pushes and what must stay clear. Ask only for sizes you cannot work out. Put the sizes that matter in `sizes` in `project.json` before designing, from the owner's words and measurements, never copied from the script. `slice` measures them on the finished model:
-   `"sizes": [{"what": "whole clip", "mm": 40, "along": "X"}, {"what": "hole for the 8 mm pin", "mm": 8.4, "along": "X", "at": [0, 0, 5]}]`
-   Without `at` it is the whole length. With `at` it is the distance between the surfaces on both sides of that point: in a hole its width, in plastic the thickness. Coordinates are the script's, before `rotate`. Optional: `model`, and `within` (0.1 mm). If one is wrong, fix the design, not the number.
+   `"sizes": [{"what": "whole clip", "mm": 40, "along": "X"}, {"what": "hole for the 8 mm pin", "mm": 8.4, "along": "X", "at": [0, 0, 5], "in": "gap"}]`
+   Without `at` it is the whole length. With `at` it is the distance between the surfaces on both sides of that point: `"in": "gap"` for a hole or slot, `"in": "plastic"` for a wall or pin. Coordinates are the script's, before `rotate`. Optional: `model`, and `within` (0.1 mm). If one is wrong, fix the design, not the number.
 2. Look online before designing, by the name of the object, never with the owner's photos or details:
    - Existing designs. Show the owner the best one or two with link and license, and what you would change. Use one only if its license allows it.
    - Real sizes of whatever it must fit: maker's drawing or datasheet first, then a standard, then someone's measurement. Put the source next to the value in the script. For a tight fit, also ask the owner to measure theirs.

@@ -173,7 +173,7 @@ class Command(unittest.TestCase):
     def test_unknown_or_senseless_input_is_refused(self):
         good = {"--watts": "3", "--room": "20", "--wall": "2", "--box": "100,70,40"}
         for name, change, words in (
-                ("TPU", {}, "Unknown when TPU softens"), ("nan", {}, "Unknown"), ("PLA", {"--watts": "unknown"}, "measure it"),
+                ("TPU", {}, "Unknown when TPU softens"), ("220", {}, "not the nozzle temperature"), ("nan", {}, "Unknown"), ("PLA", {"--watts": "unknown"}, "measure it"),
                 ("PLA", {"--watts": "0"}, "--watts"), ("PLA", {"--watts": "nan"}, "--watts"), ("PLA", {"--watts": "1,2,3"}, "--watts"),
                 ("PLA", {"--room": "inf"}, "--room"), ("PLA", {"--wall": "nan"}, "--wall"), ("PLA", {"--box": "100,70"}, "--box"),
                 ("PLA", {"--box": "100,70,4"}, "fill the whole box"), ("PLA", {"--touch": "5"}, "goes with --plate"),

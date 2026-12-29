@@ -37,29 +37,36 @@ def size(points):
 
 
 def across(points, axis, at):
-    """Follow a line along the axis through a point, both ways, to the nearest surfaces.
-    Return the distance between them, and whether there is plastic or a gap in between."""
+    """Follow a line along the axis through a point, both ways, to where plastic begins or ends.
+    Return the distance between those places, and whether there is plastic or a gap in between."""
     u, v = (axis + 1) % 3, (axis + 2) % 3
-    below, above = None, None
+    # A hair to the side, so the line never runs exactly through an edge that two triangles share.
+    pu, pv = at[u] + 1.37e-5, at[v] + 2.11e-5
+    met = []  # (distance, +1 where the line leaves a body going up, -1 where it enters one)
     for i in range(0, len(points), 3):
         a, b, c = points[i:i + 3]
         area = (b[u] - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (b[v] - a[v])
         if abs(area) < 1e-12:
             continue  # seen edge on
-        s = ((at[u] - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (at[v] - a[v])) / area
-        t = ((b[u] - a[u]) * (at[v] - a[v]) - (at[u] - a[u]) * (b[v] - a[v])) / area
-        if min(s, t, 1 - s - t) < -1e-9:
-            continue
-        away = a[axis] + s * (b[axis] - a[axis]) + t * (c[axis] - a[axis]) - at[axis]
-        if abs(away) < 1e-4:
-            raise ValueError("the point lies on a surface. Move it into the hole or into the plastic")
-        if away > 0 and (above is None or away < above[0]):
-            above = away, area > 0  # this side faces along the line, so the line leaves plastic here
-        if away < 0 and (below is None or away > below):
-            below = away
-    if below is None or above is None:
+        s = ((pu - a[u]) * (c[v] - a[v]) - (c[u] - a[u]) * (pv - a[v])) / area
+        t = ((b[u] - a[u]) * (pv - a[v]) - (pu - a[u]) * (b[v] - a[v])) / area
+        if min(s, t, 1 - s - t) >= 0:
+            met.append((a[axis] + s * (b[axis] - a[axis]) + t * (c[axis] - a[axis]) - at[axis], 1 if area > 0 else -1))
+    if any(abs(away) < 1e-4 for away, _ in met):
+        raise ValueError("the point lies on a surface. Move it into the hole or into the plastic")
+    # How many bodies hold the point, counted from above and from below. Bodies may touch or overlap without being fused.
+    depth = sum(side for away, side in met if away > 0)
+    if depth < 0 or depth != -sum(side for away, side in met if away < 0):
+        raise ValueError("the model is not closed here, so it cannot be measured")
+
+    def end(way):
+        count, ahead = depth, sorted((away * way, side * way) for away, side in met if away * way > 0)
+        for k, (away, side) in enumerate(ahead):
+            count -= side
+            if (count > 0) != (depth > 0) and (k + 1 == len(ahead) or ahead[k + 1][0] - away > 1e-4):
+                return away
         raise ValueError("no surface on both sides of the point")
-    return above[0] - below, "plastic" if above[1] else "gap"
+    return end(1) + end(-1), "plastic" if depth else "gap"
 
 
 def write(path, points):

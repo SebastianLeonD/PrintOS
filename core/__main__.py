@@ -49,15 +49,16 @@ def load(project):
             raise ValueError(f"{key} in project.json must be {wanted}")
 
     def asked(size):
-        return (isinstance(size, dict) and set(size) <= {"what", "mm", "along", "at", "model", "within"}
+        return (isinstance(size, dict) and set(size) <= {"what", "mm", "along", "at", "in", "model", "within"}
                 and isinstance(size.get("what"), str) and size.get("along") in ("X", "Y", "Z")
                 and all(type(v) in (int, float) and 0 < v < 1e4 for v in (size.get("mm"), size.get("within", 0.1)))
                 and ("at" not in size or isinstance(size["at"], list) and len(size["at"]) == 3
                      and all(type(v) in (int, float) and abs(v) < 1e4 for v in size["at"]))
-                and size.get("model", *config["models"][:1]) in config["models"])
+                and size.get("in", "gap") in ("gap", "plastic")
+                and (not config["models"] or size.get("model", config["models"][0]) in config["models"]))
     if not isinstance(config.get("sizes", []), list) or not all(map(asked, config.get("sizes", []))):
         raise ValueError('sizes in project.json must be a list such as [{"what": "hole for the pin", "mm": 8.2, "along": "X", '
-                         '"at": [0, 0, 5]}]. See skills/design/SKILL.md')
+                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be one of models. See skills/design/SKILL.md')
     kinds = {"wall_loops": r"\d+", "sparse_infill_density": r"\d+(\.\d+)?%", "enable_support": r"[01]"}
     examples = {"wall_loops": "a whole number", "sparse_infill_density": 'a percentage, such as "15%"', "enable_support": "true or false"}
     for key, value in config["settings"].items():
@@ -170,6 +171,9 @@ def measure(config, models):
             found, kind = stl.across(points, axis, size["at"]) if "at" in size else (stl.size(points)[axis], "whole model")
             line = f"{size['what']}: asked {size['mm']} mm, measured {found:.2f} mm along {size['along']} ({kind})"
             good = abs(found - size["mm"]) <= size.get("within", 0.1) + 1e-6
+            if "at" in size and size.get("in") != kind:
+                good = False
+                line += f'. Expected {size["in"]}' if "in" in size else '. Say what is there: "in": "gap" or "in": "plastic"'
         except ValueError as exc:
             line, good = f"{size['what']}: {exc}", False
         lines.append(line)
