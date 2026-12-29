@@ -22,3 +22,10 @@ Reading status from a real printer, other printers, Linux and Windows, more than
 2. Reusable tested parts such as hinges, clips and screw mounts, added once one has been printed and works.
 3. Lighter shapes: tried and parked on the local branch `lighten`. It works, but at normal infill a thinner plate does nearly as well and prints faster. Take it up for long parts printed solid.
 4. Rebuild a part from photos and a few measurements.
+
+## Long run
+What desktop CAD programs such as Fusion do, for the owner and the AI together:
+- See everything: the part, its joints moving, stress colours, heat, the print pose and the slice, in one place.
+- Design by hand there too, with the AI able to carry on from the owner's changes and the other way round. What this should look like is not decided.
+- More simulation: bending snaps, force and friction, several joints at once.
+Look first at what text-to-cad's own viewer and existing programs already do. Build only what is missing.
