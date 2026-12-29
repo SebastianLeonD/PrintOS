@@ -4,9 +4,11 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+from zipfile import ZipFile
 
-from core.check import check, same, toolpath
-from fake_studio import GOOD, write
+from core.check import check, left_out, same, spot, surface, toolpath
+from fake_studio import BAR, GOOD, STAY, shapes, write
 
 BASE = "; Z_HEIGHT: 0.2\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X10 Y0 E1\n"
 
@@ -91,7 +93,7 @@ class Toolpath(unittest.TestCase):
                 self.assertEqual(worst["floating"][0] == 0, held, (y, gap))
 
     def test_travel_and_retraction_are_not_plastic(self):
-        plastic, worst = toolpath((BASE + "; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X50 Y0 E-1\nG1 X90 Y0\n"
+        plastic, worst, _ = toolpath((BASE + "; Z_HEIGHT: 0.4\n; FEATURE: Outer wall\nG1 X0 Y0\nG1 X50 Y0 E-1\nG1 X90 Y0\n"
                                    "; FEATURE: Custom\nG1 X20 Y50 E5\n").splitlines())
         self.assertEqual((plastic, worst["loose"][0]), ({"Outer wall": 1}, 0))
 
@@ -143,6 +145,78 @@ class File(unittest.TestCase):
 
     def test_limits_are_not_rounded_away(self):
         self.assertIn("starts in mid-air", " ".join(self.verdict(gcode=GOOD + "G1 X90 Y90\nG1 X91.04 Y90 E1\n")))
+
+    def test_a_part_of_the_model_that_was_not_printed_is_named(self):
+        # GOOD prints a bar of 40 x 0.4 x 0.4 mm. Each fin below is 0.3 mm thick, so its two faces hold nearly all of it.
+        def fin(*box, said=None, area=None, gcode=GOOD, move=STAY):
+            with self.subTest(box):
+                found = self.verdict(gcode=gcode, parts=[("bar.stl", BAR, STAY), ("fin.stl", box, move)])
+                if said is None:
+                    return self.assertEqual(found, [])
+                self.assertEqual(len(found), 1, found)
+                self.assertRegex(found[0], r"^\d+ mm2 of the surface of fin.stl is missing")
+                self.assertAlmostEqual(int(found[0].split()[0]), area, delta=area * 0.15)
+        up = 2 * 10 * 10 + 0.3 * 10  # both faces and the end, less the bottom 0.6 mm or so that lies near the bar
+        fin(5, 15, -0.15, 0.15, 0.4, 10.4, said=True, area=up)
+        fin(5, 5.3, 0, 10, 0, 10, said=True, area=up)
+        fin(5, 15, 0, 10, 0, 0.3, said=True, area=up)
+        fin(5, 15, -0.15, 0.15, 0, 0.4)
+        # The same lying bar turned a quarter and moved off, then with plastic there.
+        turned = "0 1 0 -1 0 0 0 0 1 60 20 -5"
+        fin(*BAR, said=True, area=4 * 0.4 * 40, move=turned)
+        printed = "".join(f"; Z_HEIGHT: {h}\n; FEATURE: {{0}}\nG1 X0 Y0\nG1 X40 Y0 E2\nG1 X60 Y20\nG1 X60 Y60 E2\n" for h in (0.2, 0.4))
+        fin(*BAR, gcode="M83\n" + printed.format("Outer wall"), move=turned)
+
+    def test_brims_and_supports_do_not_stand_in_for_the_part(self):
+        for kind in ("Brim", "Support", "Support interface", "Support transition", "Skirt", "Prime tower"):
+            with self.subTest(kind):
+                extra = f"; FEATURE: {kind}\nG1 X0 Y20\nG1 X40 Y20 E1\n"
+                parts = [("bar.stl", BAR, STAY), ("other.stl", (0, 40, 19.8, 20.2, 0, 0.4), STAY)]
+                self.assertIn("other.stl is missing", " ".join(self.verdict(gcode=GOOD + extra, parts=parts)))
+
+    def test_a_missing_tip_is_let_through_and_a_file_without_models_is_not(self):
+        # A needle 0.2 mm thick sticking out of the bar: about 1 mm of it is near the bar, the rest has 0.8 mm2 per mm.
+        for reach, passes in ((2.5, True), (5.5, False)):
+            needle = ("bar.stl", (20, 20.2, 0.2, 0.2 + reach, 0.1, 0.3), STAY)
+            self.assertEqual(self.verdict(parts=[("bar.stl", BAR, STAY), needle]) == [], passes, reach)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "a.3mf"
+            write(path, {}, parts=[])
+            self.assertIn("no model", " ".join(check(path, {}, 1)[0]))
+
+    def test_two_square_millimetres_may_be_missing_and_no_more(self):
+        for area, passes in ((2, True), (2.01, False)):
+            with mock.patch("core.check.left_out", return_value={"bar.stl": [area, 1, 2, 3]}):
+                self.assertEqual(self.verdict() == [], passes, area)
+
+    def skin(self, *parts):
+        with tempfile.TemporaryDirectory() as d, ZipFile(Path(d) / "a.zip", "w") as z:
+            shapes(z, parts)
+            return list(surface(z)), left_out(z, {spot(10, 20, 30)})
+
+    def test_plastic_counts_for_one_step_in_every_direction(self):
+        # Specks 0.02 mm wide around the only plastic, at (10, 20, 30). A step is 0.5 mm.
+        for axis in range(3):
+            for off, held in ((0, True), (0.5, True), (-0.5, True), (1, False), (-1, False)):
+                at = [10, 20, 30]
+                at[axis] += off
+                box = [v for a in at for v in (a - 0.01, a + 0.01)]
+                self.assertEqual(self.skin(("speck", box, STAY))[1] == {}, held, (axis, off))
+
+    def test_the_skin_is_the_whole_surface_and_nothing_beside_it(self):
+        # 2 x (30 x 20 + 30 x 7 + 20 x 7) = 1900 mm2, looked at about every millimetre, moved 100 in x.
+        pieces, _ = self.skin(("box", (0, 30, 0, 20, 0, 7), "1 0 0 0 1 0 0 0 1 100 0 -5"))
+        self.assertAlmostEqual(sum(p[1] for p in pieces), 1900, places=6)
+        self.assertGreater(len(pieces), 1700)
+        for _, _, x, y, z in pieces:
+            self.assertTrue(100 <= x <= 130 and 0 <= y <= 20 and 0 <= z <= 7)
+            self.assertLess(min(x - 100, 130 - x, y, 20 - y, z, 7 - z), 1e-6)
+        # A part without a place of its own stays where it is: only the 5 mm inside the file moves it.
+        middle = [sum(p[1] * p[i] for p in self.skin(("box", (0, 2, 0, 4, 0, 6), ""))[0]) / 88 for i in (2, 3, 4)]
+        for found, wanted in zip(middle, (1, 2, 8)):
+            self.assertAlmostEqual(found, wanted, delta=0.1)  # samples are up to 1 mm apart, so their middle is a little off
+        for _, _, *at in self.skin(("speck", (0, 0.3, 0, 0.3, 0, 0.3), STAY))[0]:
+            self.assertTrue(all(-1e-9 <= v <= 0.3 + 1e-9 for v in at), at)
 
     def test_numbers_for_the_owner(self):
         with tempfile.TemporaryDirectory() as d:

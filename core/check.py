@@ -13,6 +13,9 @@ BELOW = 0.65  # mm: supports stop a little under the part, so look this far down
 # 5 is where bridges stop being clean (knowledge/orientation.md). 10 is a cautious choice, not a measured limit.
 # A floating line touches nothing anywhere: the part starts in mid-air there, however small it is.
 LIMITS = {"loose": 5, "bridge": 10, "floating": 1}
+NEAR = 0.5  # mm: surface with no plastic within one to two of these, in each direction, was left out of the print
+LOST = 2    # mm2 of such surface that is let through: the very tip of a point is always thinner than a line
+NOT_PART = ("Brim", "Skirt", "Support", "Prime tower")
 
 
 def same(found, wanted):
@@ -45,12 +48,65 @@ def path_points(x, y, nx, ny, word):
                                          for k in range(1, steps + 1)]
 
 
+def spot(x, y, z):
+    return round(x / NEAR), round(y / NEAR), round(z / NEAR)
+
+
+def surface(z):
+    """The skin of every model as it lies on the plate, as (name, area, x, y, z) for each piece of about 1 mm."""
+    core = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+    path = "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}path"
+    trees, main = {}, "3D/3dmodel.model"
+    names = {o.get("id"): next((m.get("value") for m in o.findall("metadata") if m.get("key") == "name"), "a part")
+             for o in ET.fromstring(z.read("Metadata/model_settings.config")).findall("object")}
+
+    def moved(points, by):
+        m = [float(v) for v in (by or "1 0 0 0 1 0 0 0 1 0 0 0").split()]
+        return [[a * m[i] + b * m[3 + i] + c * m[6 + i] + m[9 + i] for i in range(3)] for a, b, c in points]
+
+    def triangles(file, number):
+        if file not in trees:
+            trees[file] = {o.get("id"): o for o in ET.fromstring(z.read(file)).iter(core + "object")}
+        thing = trees[file][number]
+        corners = [[float(v.get(k)) for k in "xyz"] for v in thing.iter(core + "vertex")]
+        for t in thing.iter(core + "triangle"):
+            yield [corners[int(t.get(k))] for k in ("v1", "v2", "v3")]
+        for c in thing.iter(core + "component"):
+            for t in triangles(c.get(path, "/" + file).lstrip("/"), c.get("objectid")):
+                yield moved(t, c.get("transform"))
+
+    for item in ET.fromstring(z.read(main)).iter(core + "item"):
+        for t in triangles(main, item.get("objectid")):
+            a, b, c = moved(t, item.get("transform"))
+            u, v = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+            area = math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2
+            n, m = (max(1, math.ceil(math.hypot(*side))) for side in (u, v))
+            inside = [((i + 0.5) / n, (j + 0.5) / m) for i in range(n) for j in range(m)]
+            inside = [(f, g) for f, g in inside if f + g <= 1]
+            for f, g in inside:
+                yield names.get(item.get("objectid"), "a part"), area / len(inside), *(
+                    p + f * q + g * r for p, q, r in zip(a, u, v))
+
+
+def left_out(z, made):
+    """Surface of each model with no plastic near it, as name: [mm2, x, y, z of one such place]."""
+    lost, near = {}, [(a, b, c) for a in (0, -1, 1) for b in (0, -1, 1) for c in (0, -1, 1)]
+    skin = list(surface(z))
+    if not skin:
+        raise ValueError("no model in the file to compare the print with")
+    for name, area, *at in skin:
+        i, j, k = spot(*at)
+        if not any((i + a, j + b, k + c) in made for a, b, c in near):
+            lost.setdefault(name, [0, *at])[0] += area
+    return lost
+
+
 def toolpath(lines):
-    """Filament length by feature, and the longest line of each kind in LIMITS as (mm, x, y, z, feature)."""
+    """Filament length by feature, the longest line of each kind in LIMITS as (mm, x, y, z, feature), and where the part is."""
     x = y = z = run = 0.0
     kind, first, layers, below, here = "", None, {}, [], {}
     anchor = None  # where the line last touched something, if it did
-    plastic = {}
+    plastic, made = {}, set()
     worst = dict.fromkeys(LIMITS, (0, 0, 0, 0, ""))
     near = [(a, b) for a in range(-4, 5) for b in range(-4, 5)]
 
@@ -93,6 +149,8 @@ def toolpath(lines):
                 step, points = path_points(x, y, nx, ny, word)
                 for px, py in points:
                     here[round(px / CELL), round(py / CELL)] = px, py
+                    if not kind.startswith(NOT_PART):
+                        made.add(spot(px, py, z))
                     # The slicer steps out by itself between a support and its denser top.
                     if kind == "Support transition" or held(px, py):
                         finish((px, py))
@@ -104,7 +162,7 @@ def toolpath(lines):
                 anchor = None
             x, y = nx, ny
     finish()
-    return plastic, worst
+    return plastic, worst, made
 
 
 def check(path, want, objects):
@@ -136,7 +194,7 @@ def check(path, want, objects):
             if hashlib.md5(gcode, usedforsecurity=False).hexdigest().encode() != z.read(code + ".md5").strip().lower():
                 problems.append("The print instructions do not match their checksum. Slice again")
             lines = gcode.decode(errors="replace").splitlines()
-            plastic, worst = toolpath(lines)
+            plastic, worst, made = toolpath(lines)
             support = sum(v for k, v in plastic.items() if k.startswith("Support"))
             total = sum(plastic.values())
             if not total > support:
@@ -157,6 +215,11 @@ def check(path, want, objects):
                     problems.append(
                         f"{length:.1f} mm of {kind.lower()} {how} at height {height} mm (x {px}, y {py}), "
                         f"limit {LIMITS[slot]}. {fix}")
+            for name, (area, px, py, height) in left_out(z, made).items():
+                if area > LOST:
+                    problems.append(
+                        f"{area:.0f} mm2 of the surface of {re.sub(r'^[0-9]+-', '', name)} is missing from the print, for example at height {height:.1f} mm "
+                        f"(x {px:.0f}, y {py:.0f}). It is probably thinner than one line of plastic. Make it at least 0.8 mm thick")
     except (BadZipFile, OSError, KeyError, ValueError, TypeError, ET.ParseError) as exc:
         problems.append(f"Cannot read the sliced file: {exc!r}")
     return problems, facts

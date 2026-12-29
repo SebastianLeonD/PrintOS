@@ -1,6 +1,11 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — A thin fin was missing from the print and the check passed
+- **Symptom:** a 0.3 mm fin, 10 mm tall, got no plastic at all, and `ready` handed the file over.
+- **Root cause:** the check looked at what is printed, never at what is missing. The slicer drops anything thinner than a line without a word.
+- **Fix:** every piece of the model's surface must have plastic near it. Tried on 13 real slices without a false alarm, and on fins pointing up, sideways and flat.
+
 ## 2026-12-29 — A download happened although downloads were off
 - **Symptom:** `cad run --with meshio` fetched a package and built a 681 MB environment with `UV_OFFLINE=1` set.
 - **Root cause:** the `cad` server does the downloading, and only the setting it was started with counts.
