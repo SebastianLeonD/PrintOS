@@ -1,10 +1,19 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-29 — Pointed shapes were blocked, and steep walls passed at thin layers
+- **Symptom:** a flat star was "7 mm2 missing". A flare at 74 degrees passed at 0.08 mm layers. Half of a slim tip was never looked at.
+- **Root cause:** harmless tips were added up over the whole model; half a cell was let through on every layer, which at thin layers is most of the lean; and the skin was sampled in a pattern that depends on the order of a triangle's corners.
+- **Fix:** each bare place counts by itself, and a narrow strip is an edge. The lean is measured to the line below, not to the nearest point on it. Tried on 20 new real slices at three layer heights and on 17 old ones.
+
+## 2026-12-29 — Two commands at once: a hinge that hits was noted as moving freely
+- **Root cause:** both `motion` commands wrote the same `motion.json`. Likewise a handover could finish after a newer slice had failed.
+- **Fix:** each has its own answer file, and a slice and a handover wait for each other (`alone`). Found by a reviewer and by Astra, separately.
+
 ## 2026-12-29 — A design could land in this public folder
-- **Symptom:** `python3 -m core cad model export ID part.stl`, run from here as the skills say, writes the part here.
+- **Symptom:** `python3 -m core cad model export ID part.stl`, run from here as the skills say, writes the part here. `ready` would copy one here too.
 - **Root cause:** `cad` writes bare names into the current folder, and PrintOS must be run from its own.
-- **Fix:** the `cad` command refuses drawing files inside PrintOS, and a script given by full path runs beside its own project. Commands typed as plain `cad` are not covered.
+- **Fix:** `cad` always runs outside PrintOS: beside the design, else in `~/.printos/drawings`. Paths into PrintOS are refused. The first try, a list of file endings, missed folders, `.urdf` and commands that also name a file elsewhere. Plain `cad` is not covered.
 
 ## 2026-12-29 — Ordinary models were blocked, and steep ones were not
 - **Symptom:** a post sunk into a base was "499 mm2 missing from the print". A flare at 78 degrees passed with "0 mm sticking out over nothing".
@@ -62,12 +71,3 @@
 - **Symptom:** after deleting runs 1 to 3 of 4, a new failed run was named 2 and run 4 still counted as the latest.
 - **Root cause:** runs were numbered by how many there were.
 - **Fix:** number from the last name.
-
-## 2026-12-28 — A stopped slice left "Checks passed" on the page
-- **Root cause:** `PROJECT.md` was written only at the end of a command.
-- **Fix:** written when a run starts and after every command, including refused ones.
-
-## 2026-12-28 — Curves were measured as straight lines
-- **Symptom:** a good slice measured 8.6 mm printed over nothing.
-- **Root cause:** G2 and G3 arcs were treated as shortcuts across the hole they go round.
-- **Fix:** arcs are followed.

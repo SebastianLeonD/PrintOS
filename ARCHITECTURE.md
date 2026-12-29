@@ -10,7 +10,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## A project (kept outside this repository)
 - `project.json`: request, build command, models, settings, rotation. `inputs/`: design source.
-- `sizes` in `project.json`: what the owner asked for. `measure` compares it with the exported model before slicing, so a design script cannot vouch for itself. `ready` wants at least one. A size may name an STL that is not printed, for a part that is hard to reach in the printed layout.
+- `sizes` in `project.json`: what the owner asked for. `measure` compares it with the exported model before slicing, so a design script cannot vouch for itself. `ready` wants at least one on a printed model. A size may name an STL that is not printed, for a part that is hard to reach in the printed layout.
 - `runs/run-0001/`: `source/` as it was, `run.json`, `slice.3mf`, `preview.png`, logs. The highest number is the current one.
 - `log.json`: notes, results, handovers, overrides. `replaced/`: files that `ready` replaced. `PROJECT.md`: generated from all of these.
 
@@ -22,7 +22,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **Heat is a hand calculation.** CalculiX landed inside its range on nine plates, and a simulation must guess the air film too.
 - **Clips are a hand calculation.** CalculiX agreed within a third on rounded hooks, and PLA's own limits are known far less well than that.
 - **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
-- **What is missing is found from the surface.** Every square millimetre or so of each model must have plastic within 0.5 to 1 mm; up to 2 mm2 may be missing, because the tip of a point always is. Faces that run inside another body of the model do not count: only infill belongs there.
+- **What is missing is found from the surface.** Every square millimetre or so of each model must have plastic within 0.5 to 1 mm; in one place up to 2 mm2 may be missing, or a strip under 0.5 mm wide, because tips and the edges of wedges always are. Faces that run inside another body of the model do not count: only infill belongs there.
 - **Support is judged from the print path,** not the slicer's labels. A bridge is straight and held at both ends. Limits: 5 mm sticking out, 10 mm bridge, 1 mm floating, and 5 mm of leaning out more than 70 degrees, added up layer by layer. They are choices, not measurements: Bambu gives 55 degrees for PLA, and past that a print gets rough long before it fails. The one real data point so far: a PLA arm with about 14 mm lines over nothing drooped into loops.
 - **CAD and simulation come from text-to-cad,** used as released, not forked: it changes daily. `core/strength.py` only reads its solver files, so a new version could break it; the version is pinned.
 - **Strength across layers is taken as 14 MPa,** half of Bambu's data sheet figure, because sources disagree widely. Pull and shear between layers are combined as von Mises does.
@@ -32,10 +32,12 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 ## Known limits
 - `motion` moves one joint or coupling at a time and compares drawn shapes, not prints.
 - `motion` accepts a part only if a body in the STL has its shape: every corner of the mesh within 0.005 mm of the drawn surface, every drawn corner in the mesh, each triangle on one drawn face, flats at most 0.2 mm off a curve. So a flat under 0.2 mm on a round printed part passes, with a remark. A same shape whose edges are split differently, a bare ring that was moved, and bodies that touch in the STL are refused. It does not count parts, nor notice that bodies overlap in the STL.
+- A design script can write anywhere its owner can; nothing fences it in.
+- A wall that leans too far but has an upright step every few millimetres starts the count again, and passes.
 - An agent could still copy files by hand or forge records. This stops mistakes, not sabotage. Away from a Mac, the override question is a typed "yes" in the terminal, which an agent could type.
 - A detail that reaches less than about 1 mm out of the part, such as thin raised letters, can be left out of the print unnoticed. So can a gap or hole that closes up.
 - One line may lie up to 1.3 mm beside the plastic below it and still count as held, so a ledge that narrow passes.
-- A raft and vase mode are always blocked as missing plastic. A sharp edge, such as a doorstop's, is blocked until it is cut blunt.
+- A raft and vase mode are always blocked as missing plastic. An edge sharper than about 20 degrees, such as a doorstop's, is blocked until it is cut blunt.
 - Nothing compares the model inside the sliced file with the one that went in. It has never been seen to differ.
 - Lengths are measured in steps of 0.4 mm, so a line within that of a limit can fall either way.
 - One plate and one filament per project. STL only.
