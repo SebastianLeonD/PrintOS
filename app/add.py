@@ -16,12 +16,14 @@ from core import __main__ as printos
 from core import stl
 
 LARGEST = 100_000_000  # bytes of the file
-TRIANGLES, MODELS, UNPACKED = 1_000_000, 50, 500_000_000  # a million takes core a minute and 2.6 GB
+TRIANGLES, MODELS, PIECES, UNPACKED = 1_000_000, 50, 2000, 500_000_000  # a million takes core a minute and 2.6 GB
 PLATE = 256  # mm, each way
 SETTINGS = dict(wall_loops=2, sparse_infill_density="15%", enable_support=True)
 CORE, PRODUCTION = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02 ", "http://schemas.microsoft.com/3dmanufacturing/production/2015/06 "
 UNITS = dict(micron=0.001, millimeter=1, centimeter=10, inch=25.4, foot=304.8, meter=1000)
 STAY = (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+HELPERS = "{} has helper shapes that are not meant as plastic. Open it in its slicer, export the model as STL, and add that"
+CURA = {f"cura:{kind}_mesh" for kind in ("support", "cutting", "infill", "anti_overhang")}
 one = threading.Lock()  # a large file takes much memory to read
 
 
@@ -65,7 +67,7 @@ def from_stl(path, title):
 def from_3mf(path, title):
     """Each thing on its plates as triangles in mm, moved as the file says, and what has to be told about it."""
     left, files, items, helpers, told = UNPACKED, {}, [], set(), []
-    main, unit, plates, triangles, steps = "3D/3dmodel.model", 1, 0, 0, 0
+    main, unit, plates, triangles, steps, points, laid = "3D/3dmodel.model", None, 0, 0, 0, 0, 0
 
     def parse(name, start):
         nonlocal left
@@ -101,7 +103,7 @@ def from_3mf(path, title):
 
     def prusa(_, a):
         if a.get("key") == "volume_type" and a.get("value") != "ModelPart" or a.get("key") == "modifier" and a.get("value") == "1":
-            raise Refused(f"{title} has helper shapes that are not meant as plastic. Open it in its slicer, export the model as STL, and add that")
+            raise Refused(HELPERS.format(title))
 
     def objects(file):
         if file in files:
@@ -109,9 +111,11 @@ def from_3mf(path, title):
         found, corners, sides, inner = {}, [], array("I"), []
 
         def start(tag, a):
-            nonlocal corners, sides, inner, unit, triangles
+            nonlocal corners, sides, inner, unit, triangles, steps, points
             kind = tag.removeprefix(CORE)
             if kind == "vertex":
+                points += 1
+                few(points / 3, title)
                 corners.append((float(a["x"]), float(a["y"]), float(a["z"])))
             elif kind == "triangle":
                 sides.extend((int(a["v1"]), int(a["v2"]), int(a["v3"])))
@@ -121,11 +125,19 @@ def from_3mf(path, title):
                 corners, sides, inner = [], array("I"), []
                 found[a["id"]] = a.get("type", "model"), corners, sides, inner
             elif kind == "component":
+                steps += 1
+                few(math.inf if steps > 10_000 else 0, title)
                 inner.append((a.get(PRODUCTION + "path", file).lstrip("/"), a["objectid"], move(a.get("transform"))))
-            elif kind == "model" and file == main:
-                unit = UNITS[a.get("unit", "millimeter")]
+            elif kind == "model":
+                mine = UNITS[a.get("unit", "millimeter")]
+                if mine != (unit := unit or mine):
+                    raise Refused(f"{title} mixes units, so its size can't be known. Open it in its slicer, export the model as STL, and add that")
             elif kind == "item" and file == main:
+                if len(items) == MODELS:
+                    raise Refused(f"{title} holds more than {MODELS} separate models, the most for one part. Add fewer at a time")
                 items.append((a.get(PRODUCTION + "path", file).lstrip("/"), a["objectid"], move(a.get("transform")), a.get("printable") != "0"))
+            elif kind == "metadata" and a.get("name") in CURA:
+                raise Refused(HELPERS.format(title))
             elif tag.rpartition(" ")[2] in ("beamlattice", "booleanshape", "displacementmesh"):
                 raise Refused(f"{title} describes its shape in a way that can't be read here. Export it as STL, and add that")
         parse(file, start)
@@ -133,13 +145,15 @@ def from_3mf(path, title):
         return found
 
     def collect(file, number, by, out, top):
-        nonlocal steps
+        nonlocal steps, laid, others
         steps += 1
         kind, corners, sides, inner = objects(file)[number]
-        if steps > 10_000 or len(out) + len(sides) > 3 * TRIANGLES:  # a few parts of parts of parts can stand for billions
+        laid += len(corners)  # also those of a shape without sides
+        if max(steps, laid / 300) > 10_000 or len(out) + len(sides) > 3 * TRIANGLES:  # a few parts of parts of parts can stand for billions
             few(math.inf, title)
         if kind != "model":
-            return helpers.add((top, number))
+            others = True  # by its number alone it could be taken for one in another file
+            return
         if by[0] * (by[4] * by[8] - by[5] * by[7]) - by[1] * (by[3] * by[8] - by[5] * by[6]) + by[2] * (by[3] * by[7] - by[4] * by[6]) < 0:
             sides = sides[::-1]  # a mirrored shape would be inside out
         moved = [tuple(x * by[i] + y * by[3 + i] + z * by[6 + i] + by[9 + i] for i in range(3)) for x, y, z in corners]
@@ -148,7 +162,7 @@ def from_3mf(path, title):
             if (top, child) not in helpers:
                 collect(path, child, then(own, by), out, top)
 
-    thing = None
+    thing, others = None, False
     with ZipFile(path) as z:
         names = set(z.namelist())
         for name, start in (("_rels/.rels", root), ("Metadata/model_settings.config", bambu), ("Metadata/Slic3r_PE_model.config", prusa)):
@@ -156,8 +170,6 @@ def from_3mf(path, title):
                 parse(name, start)
         if main in names:
             objects(main)
-        if len(items) > MODELS:
-            raise Refused(f"{title} holds {len(items)} separate models, and {MODELS} is the most for one part. Add fewer at a time")
         models = []
         for file, number, by, printable in items:
             if printable:
@@ -173,7 +185,7 @@ def from_3mf(path, title):
         told.append(f"The file had {plates} plates. All {len(models)} models are together here." if len(models) > 1 else f"The file had {plates} plates, with one model in all.")
     if skipped := sum(not i[3] for i in items):
         told.append(f"{skipped} marked not to print {'was' if skipped == 1 else 'were'} left out.")
-    if helpers:
+    if helpers or others:
         told.append("Helper shapes for its slicer were left out.")
     told.append("Its settings were not taken.")
     return models, told
@@ -196,6 +208,8 @@ def read(path, title):
                       + ". Export it again in millimetres, then add that")
     if not all(all(s) for s in sizes):
         raise Refused(f"{title} is flat, so there is nothing to print")
+    if max(len(stl.pieces(m)) for m in models) > PIECES:
+        raise Refused(f"{title} is in more than {PIECES} loose pieces. That is usually a damaged model. Repair it in Bambu Studio, export it as STL, and add that")
     told.insert(0, f"{'It' if len(models) == 1 else f'The largest of its {len(models)} models'} measures {text}.")
     if max(size) > PLATE:
         told.insert(1, f"That is more than the {PLATE} mm of the printer. Only something narrow can still fit, diagonally. Otherwise cut it or make it smaller.")

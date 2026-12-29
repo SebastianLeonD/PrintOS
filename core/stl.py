@@ -57,8 +57,8 @@ def volume(points):
                for a, b, c in zip(points[::3], points[1::3], points[2::3])) / 6
 
 
-def bodies(points):
-    """The separate things an STL prints, each as its triangles. A closed hollow stays with the body around it."""
+def pieces(points):
+    """The triangles that hang together, by their corners: each skin apart, also that of a hollow."""
     parent, keys = {}, corner_keys(points)
 
     def top(key):
@@ -71,12 +71,19 @@ def bodies(points):
     groups = {}
     for i in range(0, len(keys), 3):
         groups.setdefault(top(keys[i]), []).extend(points[i:i + 3])
+    return list(groups.values())
+
+
+def bodies(points):
+    """The separate things an STL prints, each as its triangles. A closed hollow stays with the body around it."""
+    groups = pieces(points)
 
     def box(group):
         return [(min(v), max(v)) for v in zip(*group)]
-    solid = [(math.prod(b - a for a, b in box(g)), box(g), g) for g in groups.values() if volume(g) > 0]
-    for hollow in [g for g in groups.values() if volume(g) <= 0]:
-        around = [s for s in solid if all(a <= c and d <= b for (a, b), (c, d) in zip(s[1], box(hollow)))]
+    solid = [(math.prod(b - a for a, b in box(g)), box(g), g) for g in groups if volume(g) > 0]
+    for hollow in [g for g in groups if volume(g) <= 0]:
+        inner = box(hollow)
+        around = [s for s in solid if all(a <= c and d <= b for (a, b), (c, d) in zip(s[1], inner))]
         if around:
             min(around, key=lambda s: s[0])[2].extend(hollow)
     return [g for _, _, g in solid]

@@ -152,7 +152,7 @@ class Adding(test_app.Served):
         self.refused("x.3mf", packed(CUBE, ITEM, config='<config><object id="1"><part id="1" subtype="negative_part"/></object></config>'), "cut out only while slicing")
         self.refused("x.3mf", packed(CUBE, ITEM, prusa='<config><metadata key="volume_type" value="ParameterModifier"/></config>'), "helper shapes")
         self.refused("x.3mf", packed(CUBE, ITEM, prusa='<config><metadata key="modifier" value="1"/></config>'), "helper shapes")
-        self.refused("x.3mf", packed(CUBE, ITEM * 51), "51 separate models")
+        self.refused("x.3mf", packed(CUBE, ITEM * 51), "more than 50 separate models")
         # 40 levels of twice the one before: 2 to the power 40 cubes from 4 KB
         two = '<component objectid="{0}"/><component objectid="{0}"/>'
         doubled = CUBE + "".join(f'<object id="{n}"><components>{two.format(n - 1)}</components></object>' for n in range(2, 42))
@@ -164,6 +164,30 @@ class Adding(test_app.Served):
                 self.refused(title, data, "too detailed")
         for title in ("x.step", "x", "", "x.stl.zip"):
             self.refused(title, cube, "STL or 3MF")
+
+    def test_a_small_file_cannot_ask_for_endless_work(self):
+        dots = '<object id="1"><mesh><vertices>' + '<vertex x="0" y="0" z="0"/>' * 5000 + '</vertices><triangles/></mesh></object>'
+        many = dots + '<object id="2"><components>' + '<component objectid="1"/>' * 700 + "</components></object>"  # 700 x 5000 corners to move, without one triangle
+        self.refused("x.3mf", packed(many, '<item objectid="2"/>'), "too detailed")
+        self.refused("x.3mf", packed(CUBE + '<object id="2"><components>' + '<component objectid="1"/>' * 10_001 + "</components></object>", ITEM), "too detailed")
+        with mock.patch.object(add, "TRIANGLES", 1000):
+            self.refused("x.3mf", packed(dots + thing(2, 9, 9, 9), '<item objectid="2"/>'), "too detailed")
+        loose = [(x + a, b, c) for x in range(0, 60, 3) for a, b, c in corners(2, 2, 2)]
+        with mock.patch.object(add, "PIECES", 19):
+            self.refused("x.stl", binary(loose), "loose pieces")
+        with mock.patch.object(add, "PIECES", 20):
+            self.took("x.stl", binary(loose))
+
+    def test_units_and_helper_shapes_inside_other_files(self):
+        main = '<object id="7"><components><component p:path="/3D/Objects/a.model" objectid="1"/><component p:path="/3D/other.model" objectid="1"/></components></object>'
+        inner = lambda unit, number, more="": XML.format(unit=unit, objects=thing(1, *number, more=more), items="")
+        item = '<item objectid="7"/>'
+        self.refused("x.3mf", packed(main, item, inner=inner("inch", (1, 1, 1)), other=inner("millimeter", (9, 9, 9))), "mixes units")
+        self.refused("x.3mf", packed(CUBE.replace('<object id="1" >', '<object id="1"><metadatagroup><metadata name="cura:support_mesh">True</metadata></metadatagroup>'), ITEM), "helper shapes")
+        # The helper has the same number as the real one in the other file
+        _, _, [model], note = self.took("x.3mf", packed(main, item, inner=inner("millimeter", (50, 50, 50), 'type="support"'), other=inner("millimeter", (9, 8, 7))))
+        self.assertEqual(stl.size(model), [9, 8, 7])
+        self.assertIn("Helper shapes", note)
 
     def test_only_with_the_key_and_only_so_large(self):
         cube = binary(corners(9, 9, 9))
