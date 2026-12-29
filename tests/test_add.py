@@ -126,6 +126,14 @@ class Adding(test_app.Served):
         kept = b"".join(p.read_bytes() for p in (parts.PROJECTS / name).rglob("*") if p.is_file())
         self.assertNotIn(b"SECRET", kept)
 
+    def test_holes_are_told_and_not_refused(self):
+        cube = corners(10, 10, 10)
+        for title, data in (("a.stl", binary(cube[3:])), ("a.stl", written(cube[6:]))):  # one triangle missing, then a whole side
+            note = self.took(title, data)[3]
+            self.assertIn("Its surface has holes", note)
+            self.assertIn("ask in the chat to repair it", note)
+        self.assertNotIn("holes", self.took("a.stl", binary(cube))[3])
+
     def test_sizes(self):
         self.refused("m.stl", binary(corners(0.06, 0.04, 0.02)), "metres or inches")
         self.refused("m.stl", binary(corners(0.99, 0.5, 0.5)), "metres or inches")

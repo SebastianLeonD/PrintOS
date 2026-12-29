@@ -209,10 +209,12 @@ def read(path, title):
     if not all(all(s) for s in sizes):
         raise Refused(f"{title} is flat, so there is nothing to print")
     if max(len(stl.pieces(m)) for m in models) > PIECES:
-        raise Refused(f"{title} is in more than {PIECES} loose pieces. That is usually a damaged model. Repair it in Bambu Studio, export it as STL, and add that")
+        raise Refused(f"{title} is in more than {PIECES} loose pieces. That is usually a damaged model. Get another copy of it")
     told.insert(0, f"{'It' if len(models) == 1 else f'The largest of its {len(models)} models'} measures {text}.")
     if max(size) > PLATE:
         told.insert(1, f"That is more than the {PLATE} mm of the printer. Only something narrow can still fit, diagonally. Otherwise cut it or make it smaller.")
+    if not all(map(stl.closed, models)):  # Bambu Studio's own "Fix model" exists only on Windows
+        told.append("Its surface has holes, which the slicer may close wrongly and so change the shape: look at “See it print” before you print, or ask in the chat to repair it.")
     return models, told
 
 

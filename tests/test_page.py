@@ -66,7 +66,7 @@ class Opened(test_app.Served):
         self.assertEqual((page.count("<summary>Looked at 2 things</summary>"), page.count("<summary>Look at a.py</summary>")), (1, 3))
 
     def test_an_app_from_before_the_printed_lines_still_shows_the_page(self):
-        with mock.patch.object(server, "FILES", {k: v for k, v in server.FILES.items() if k not in ("/print.js", "/add.js")}):
+        with mock.patch.object(server, "FILES", {k: v for k, v in server.FILES.items() if k not in ("/print.js", "/add.js", "/ar.js")}):
             page = self.dom(self.app.key)
         self.assertIn("1 part needs you", page)
         self.assertNotIn("Add a file", page)
