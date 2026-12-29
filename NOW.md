@@ -8,7 +8,8 @@ Start a print, install software, publish private designs, copy in code whose lic
 
 ## Easy to get wrong
 - Projects are private and live outside this folder.
-- `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `cad server start`.
+- `text-to-cad` is optional, pinned to 0.11.30, and has its own server: `UV_OFFLINE=1 cad server start`, so that it cannot download.
+- `motion` does not yet compare the mechanism with the STL that is printed: a hole drawn differently in the two passes. A half-finished fix is on the local branch `worktree-agent-a541361cb5cba82a3`.
 - `clip` has predicted three printed test clips and waits for how they really behaved. Do not tune it to the result: record it.
 - `search` takes whole questions. When it misses, put the everyday word in the note, not in the code.
 - Graphify is optional and stays: it links notes, and grows useful as notes, parts and tools are added.

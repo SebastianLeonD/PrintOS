@@ -3,8 +3,8 @@
 
 ## 2026-12-29 — A download happened although downloads were off
 - **Symptom:** `cad run --with meshio` fetched a package and built a 681 MB environment with `UV_OFFLINE=1` set.
-- **Root cause:** `cad run` does not pass that setting on.
-- **Fix:** none in our hands. Never use `cad run --with` unless the owner said yes to a download.
+- **Root cause:** the `cad` server does the downloading, and only the setting it was started with counts.
+- **Fix:** start it with `UV_OFFLINE=1 cad server start`. Tried with a script that names an unknown package: refused, network disabled. Without the server's setting, a script's own header can download too.
 
 ## 2026-12-29 — The size check could pass a hole that was solid plastic
 - **Symptom:** "hole, 8 mm" passed inside a solid 8 mm block. A bar made of two touching bodies measured as one of them. Sizes written before the models blocked every command.

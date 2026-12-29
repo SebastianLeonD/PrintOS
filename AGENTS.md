@@ -20,6 +20,7 @@ Run commands here with Python 3.11 or newer: `python3 -m core --help`. Projects 
 5. Record decisions with `note`, and how prints came out with `note --result`. PROJECT.md writes itself.
 6. If you know a better way than the owner asked for, say so once, in a sentence or two with the reason. Then do what they decide.
 7. Show the owner the preview picture and one or two plain sentences. Ask only about real tradeoffs, such as speed against removing supports.
-8. Never start, stop or send a print. Do not turn one answer into a lasting preference unless the owner says so.
+8. Download or install nothing without the owner's yes, each time. That includes packages a script pulls in by itself.
+9. Never start, stop or send a print. Do not turn one answer into a lasting preference unless the owner says so.
 
 Changing PrintOS itself: read [ARCHITECTURE.md](ARCHITECTURE.md), then run `python3 -m unittest discover -s tests`.
