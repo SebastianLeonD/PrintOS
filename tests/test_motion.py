@@ -189,6 +189,15 @@ class Command(test_project.Workbench):
         self.assertIn("no solid part", self.motion(ok=False, result=answer(pair(), match={})))
         self.assertNotIn("moves freely", self.page())
 
+    def test_what_the_app_needs_to_show_it_is_kept_apart(self):
+        kept = self.p / "runs/run-0001"
+        self.motion(result=answer(pair()) | dict(drawn=[dict(name="lid", mesh=[0] * 9)]))
+        self.assertEqual({k: v for k, v in json.loads((kept / "moving.json").read_text()).items() if k != "movements"},
+                         dict(limit=0.2, drawn=[dict(name="lid", mesh=[0] * 9)]))
+        self.assertNotIn("drawn", json.loads((kept / "motion.json").read_text()))
+        self.motion(ok=False, result=dict(match={"lid": None}))
+        self.assertFalse((kept / "moving.json").exists())  # never the movement of an earlier answer
+
     def test_a_coarse_stl_is_mentioned(self):
         self.motion(result=answer(pair(), match={"lid": 0.0, "base": 0.025}))
         self.assertNotIn("coarse", self.page())
@@ -282,9 +291,16 @@ class RealShapes(unittest.TestCase):
             said, clear = motion.test(Path(d), "arm.py", "same", 0.2, ["plate.stl"])  # two pins from the one in the STL
             self.assertTrue(clear)
             self.assertIn("smallest gap measured 0.30 mm", said)
+            kept = json.loads((Path(d) / "moving.json").read_text())
+            self.assertEqual([p["name"] for p in kept["drawn"]], ["pin #1", "arm", "pin #2"])
+            pin, arm, _ = kept["movements"][0]["motions"]
+            self.assertEqual((pin["turn"], pin["slide"], arm["slide"]), (0, 0, 0))
+            self.assertAlmostEqual(arm["turn"] * arm["along"][2], math.pi / 180, places=9)  # one degree to a degree, about Z
+            self.assertAlmostEqual(max(kept["drawn"][1]["mesh"][::3]), 45, places=2)  # a 50 mm bar around x = 20
             said, clear = motion.test(Path(d), "arm.py", "wider", 0.2, ["plate.stl"])
             self.assertFalse(clear)
             self.assertIn("Nothing in plate.stl has the shape of arm.", said)
+            self.assertFalse((Path(d) / "moving.json").exists())
 
     def test_a_drawn_part_is_found_only_in_a_mesh_of_its_own_shape(self):
         here = Path(__file__).resolve()

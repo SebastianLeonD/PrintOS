@@ -1,4 +1,5 @@
-import { PLATE, View, box, points } from '/view.js';
+import { PLATE, SAFE, View, box, points } from '/view.js';
+import { Moves } from '/moves.js';
 import * as byHand from '/sizes.js';
 import { JOBS, front, heed, rows, sent, steps, tray, waiting } from '/chat.js';
 export { $, ask, button, el, oops };
@@ -103,6 +104,7 @@ function measure(o) { // how wide and deep it really is, drawn beside it as on a
   return out;
 }
 
+const moves = view && Moves({ view, box, el, button, ask, oops, SAFE, stage: () => stage(), clear: (on) => { level = on ? 0 : 1; room(); } });
 async function stage() {
   const turn = ++drawing, tags = $('#tags');
   if (!view) { $('#wait').textContent = 'This browser can\'t show 3D.'; return; }
@@ -128,7 +130,7 @@ async function stage() {
   const cm = [5, 10, 15, 20, 25].flatMap((n) => [[n * 10 - 5, -26], [-15, n * 10 - 4]].map(([x, y], i) => ({ id: `cm ${n} ${i}`, x, y, w: 10, h: 8, picture: paint(10, 8, (g) => { g.fillStyle = '#8fbcab'; g.font = `700 6px ${DRAWN}`; g.textAlign = 'center'; g.fillText(n, 5, 6); }) })));
   const high = one ? one.size[2] : 0;
   view.growing = !!p?.job?.busy; if (view.of !== `${open} ${look}`) { view.of = `${open} ${look}`; view.cut = 1; print.at(1); $('#height input').value = 1000; }
-  view.set({
+  view.set(moves.dress(p, before ? null : one, {
     id: p ? `part ${p.name}` : `plate ${plate}`, high,
     mid: one ? [one.mid[0] + one.size[0] * .03, one.mid[1] - 2, high * .4] : [128, 120, 0], radius: one ? Math.max(18, Math.hypot(...one.size) / 2 * 1.32) : 174,
     bodies: here.flatMap((o) => o.bodies.map((b, i) => ({ id: `${o.p.name}/${o.run}/${i}`, points: b.points, at: [b.at[0] + o.mid[0], b.at[1] + o.mid[1], b.at[2]], ghost: !solid(o.p), cuts: o === one }))),
@@ -137,9 +139,9 @@ async function stage() {
       const c = [[n.x, n.y], [n.x + n.w, n.y], [n.x, n.y + n.h], [n.x + n.w, n.y + n.h]].map((q) => at([...q, 0])), xs = c.map((q) => q[0]), ys = c.map((q) => q[1]), [l, r, t, b] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
       n.b.style.cssText = `left:${(l + r) / 2}px;top:${(t + b) / 2}px;width:${r - l}px;height:${Math.max(28, b - t)}px`;
     } },
-  });
-  $('#height').hidden = !one?.bodies.length || view.growing;
-  print.show(one?.bodies.length && !view.growing ? { name: p.name, run: one.run, number: number(one.run), lines: p.versions.find((v) => v.run === one.run)?.lines, bodies: one.bodies, models: before ? before.models : p.models, mid: one.mid, high, newest, heard: () => tall(high) } : null); tall(high);
+  }));
+  $('#height').hidden = !one?.bodies.length || view.growing || moves.on;
+  print.show(one?.bodies.length && !view.growing && !moves.on ? { name: p.name, run: one.run, number: number(one.run), lines: p.versions.find((v) => v.run === one.run)?.lines, bodies: one.bodies, models: before ? before.models : p.models, mid: one.mid, high, newest, heard: () => tall(high) } : null); tall(high);
   if (p && !one?.bodies.length) $('#wait').textContent = 'Nothing drawn yet';
   $('#stage canvas').onclick = (e) => {
     if (open || view.cam.moved > 5) return;
@@ -208,8 +210,9 @@ function about(h, s, p) {
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
   if (p.file && !busy && ['ready', 'printed'].includes(p.state)) a.append(button(p.state === 'ready' ? 'main' : 'other', 'Open in Bambu Studio', () => act('/api/open', { name: p.name, run: p.run })));
   if (p.state === 'checked' && !busy) a.append(job('main', 'Get it ready to print', JOBS.ready));
-  if (p.state === 'blocked') a.append(job(p.hand?.undo ? 'other' : 'main', 'Fix it', JOBS.fix(p)));
-  if (p.state === 'blocked') { const b = button('other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
+  const stale = p.why?.length && p.why.every((w) => w.startsWith('The design or settings changed after')); // nothing to fix, only to slice
+  if (p.state === 'blocked' && !stale) a.append(job(p.hand?.undo ? 'other' : 'main', 'Fix it', JOBS.fix(p)));
+  if (p.state === 'blocked') { const b = button(stale && !p.hand?.undo ? 'main' : 'other', 'Slice again', () => act('/api/slice', { name: p.name })); b.disabled = busy; a.append(b); }
   if (['ready', 'checked', 'printed'].includes(p.state) && !busy) a.append(job('other', 'Second opinion', JOBS.review));
   if (!a.children.length) a.remove();
   if (!busy) {
@@ -232,7 +235,8 @@ function about(h, s, p) {
     for (const z of p.sizes) t.append(el('tr', '', null, el('td', '', z.more ? `${z.what} (${z.more})` : z.what), el('td', '', z.asked.toFixed(2)), el('td', '', z.got.toFixed(2))));
     f.append(fold('Sizes', p.state === 'blocked' ? 'see above' : `${p.sizes.length} measured`, t, ...p.other.map((o) => el('p', '', o))));
   } else if (p.run) f.append(fold('Sizes', 'none written down', el('p', '', 'Nobody wrote down a size for this part, so none was compared with what you asked for.')));
-  if (p.tests && p.run) f.append(fold('Tests', `${Object.values(p.tests).filter(Boolean).length} of 2 done`, pairs([['Strength', p.tests.strength || 'Never run on this version'], ['Moving parts', p.tests.motion || 'Never run on this version']])));
+  if (p.tests && p.run) f.append(fold('Tests', `${Object.values(p.tests).filter(Boolean).length} of 2 done`, pairs([['Strength', p.tests.strength || 'Never run on this version'], ['Moving parts', p.tests.motion || 'Never run on this version']]),
+    ...(p.shows?.again || []).map((k) => el('p', 'quiet', k === 'motion' ? 'Run the moving parts test again to see it move here.' : 'Run the strength test again to see its weak spots here.'))));
   if (p.minutes) f.append(fold('Print', `${length(p.minutes)}, ${p.grams} g`, pairs([['File', p.file], ['Supports', p.support ? `${p.support} g` : 'none'], ['Walls', p.settings.wall_loops], ['Infill', p.settings.sparse_infill_density], ['Bambu warns', p.warnings.join(' ')]])));
   if (p.versions.length) f.append(versions(p));
   if (p.log.length) f.append(fold('Notes', p.log.length, ...p.log.map((l) => el('p', '', `${date(l.date)}${l.run ? `, version ${+l.run.slice(4)}` : ''}: ${l.text}`))));

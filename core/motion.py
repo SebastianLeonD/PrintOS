@@ -132,8 +132,9 @@ def test(folder, script, model, limit, models):
     file = (source / script).resolve()
     if not file.is_relative_to(source) or not file.is_file() or file.suffix != ".py":
         raise ValueError(f"{file.name} is not a design script in {source}")
-    kept = folder / "motion.json"
-    kept.unlink(missing_ok=True)  # so an old answer can never stand in for a failed check
+    kept, moving = folder / "motion.json", folder / "moving.json"
+    for old in (kept, moving):
+        old.unlink(missing_ok=True)  # so an old answer can never stand in for a failed check
     with TemporaryDirectory() as scratch:
         printed, out = Path(scratch) / "printed.json", Path(scratch) / "motion.json"  # its own, or two at once read each other's
         printed.write_text(json.dumps([body for name in models for body in stl.bodies(stl.read(source / name))]))
@@ -143,9 +144,10 @@ def test(folder, script, model, limit, models):
         said = "\n".join(line for line in (ran.stdout + ran.stderr).splitlines() if "token=" not in line)
         if ran.returncode or not out.is_file():
             raise ValueError("The movement could not be checked, so nothing is known about it:\n" + said.strip()[-900:])
-        answer = out.read_text()
-    kept.write_text(answer)
-    result = json.loads(answer)
+        result = json.loads(out.read_text())
+    if drawn := result.pop("drawn", None):  # megabytes, only for whoever wants to see it move
+        moving.write_text(json.dumps(dict(limit=limit, drawn=drawn, movements=result["movements"])))
+    kept.write_text(json.dumps(result))
     if wrong := compared(result["match"], model, ", ".join(models)):
         return wrong, False
     lines, trouble = judge(result, limit)
@@ -323,6 +325,19 @@ def as_printed(solid, printed):
     return None
 
 
+def outside(part):
+    """The surface as numbers, nine to a triangle: fine enough to look at, far coarser than the one that is compared."""
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
+    BRepTools.Clean_s(part.wrapped)
+    BRepMesh_IncrementalMesh(part.wrapped, 0.05, False, 0.25, True)
+    found = []
+    for face in part.faces():
+        spots, threes = face.tessellate(1)  # reads the mesh just made
+        found += [round(v, 3) for three in threes for k in three for v in tuple(spots[k])]
+    return found
+
+
 def measure_model(file, name, limit, printed):
     import importlib
 
@@ -372,7 +387,7 @@ def measure_model(file, name, limit, printed):
     match = {name: as_printed(solid, printed) for name, (_, solid) in zip(numbered([n for n, _ in solids]), solids)}
     if not match or any(not isinstance(found, float) for found in match.values()):
         return dict(match=match)  # measuring the movement can take minutes and would say nothing about the print
-    movements, still = [], None
+    movements, still, built = [], None, leaves(posed(handle, {}), paths=True)
     for name, limits, unit in movers:
         if len(limits) != 1 or None in limits[0] or not all(map(math.isfinite, limits[0])) or limits[0][0] >= limits[0][1]:
             raise ValueError(f"{name} needs one lower and one upper limit in the design script: the travel it really has")
@@ -433,13 +448,24 @@ def measure_model(file, name, limit, printed):
                 shape, back = placed(worst)
                 place = back @ [*closest_points(shape, b).point_b, 1]
                 values = sorted(seen)
+                # The spot wanders along with the movement. Two dozen are enough to follow it by eye.
+                marks = []
+                for value in [v for v in values if seen[v] < limit - 1e-4]:
+                    if not marks or value - marks[-1][0] >= travel / 24:
+                        shape, back = placed(value)
+                        marks.append([value, *(back @ [*closest_points(shape, b).point_b, 1])[:3].tolist()])
                 pairs.append(dict(parts=[labels[i], labels[j]], gap=seen[worst], at=worst, place=place[:3].tolist(), lowest=lowest,
-                                  hits=hits, close=spans(seen, limit - 1e-4), shared=shared, positions=len(seen),
+                                  hits=hits, close=spans(seen, limit - 1e-4), shared=shared, marks=marks, positions=len(seen),
                                   step=max(y - x for x, y in zip(values, values[1:]))))
-        movements.append(dict(name=name, unit=unit, start=start, stop=stop, moves=[labels[i] for i in moving], pairs=pairs))
+        movements.append(dict(name=name, unit=unit, start=start, stop=stop, moves=[labels[i] for i in moving], pairs=pairs,
+                              # For each part, in the order of `drawn`: how it gets from as drawn to the start, then its turn and slide per unit.
+                              motions=[dict(first=(matrix(a.location) @ np.linalg.inv(matrix(was.location)))[:3].tolist(), along=m[0].tolist(),
+                                            point=m[1].tolist(), turn=float(m[2]), slide=float(m[3]))
+                                       for (_, was), (_, a), m in zip(built, first, motions)]))
         idle = [label for i, label in enumerate(labels) if i not in moving]
         still = idle if still is None else [label for label in still if label in idle]
-    return dict(match=match, movements=movements, still=still)
+    drawn = [dict(name=name, mesh=outside(part)) for name, (_, part) in zip(numbered(["/".join(path[1:]) or path[0] for path, _ in built]), built)]
+    return dict(match=match, movements=movements, still=still, drawn=drawn)
 
 
 if __name__ == "__main__":

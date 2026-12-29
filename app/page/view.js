@@ -1,5 +1,7 @@
 // The plate on its cutting mat, in 3D and at true scale. No libraries. Millimetres, z up, the plate's front left corner is 0, 0.
 export const PLATE = 256;
+// 10 times stronger than needed, 5, 3, 2, 1, breaks. Each step is darker than the last, so it also reads without seeing colour.
+export const SAFE = ['#fffaea', '#fee9a8', '#f8ad50', '#d85f2a', '#962019', '#2a0a1c'];
 export function points(stl) { // the corners of a binary STL, three to a triangle
   const d = new DataView(stl), n = d.getUint32(80, true), p = new Float32Array(n * 9);
   for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) p[i * 9 + k] = d.getFloat32(84 + 50 * i + 12 + 4 * k, true);
@@ -13,21 +15,22 @@ export function box(p) {
 
 const VERTEX = `#version 300 es
 precision highp float;
-uniform vec4 cam;uniform vec4 look;uniform vec3 mid,at;uniform int kind;
-layout(location=0) in vec3 p;layout(location=1) in vec3 n;layout(location=2) in vec2 t;out vec3 vn,vp;out vec2 vt;
-void main(){vec3 q=p+at;vt=t;if(kind==3){q.xy+=vec2(.45,-.35)*q.z;q.z=.04;}vp=q;
+uniform vec4 cam;uniform vec4 look;uniform vec3 mid,at;uniform int kind;uniform mat4 pose;uniform float bend;
+layout(location=0) in vec3 p;layout(location=1) in vec3 n0;layout(location=2) in vec2 t;layout(location=3) in float u;layout(location=4) in vec3 d;out vec3 vn,vp;out vec2 vt;out float vu;
+void main(){vec3 q=(pose*vec4(p+d*bend,1.)).xyz+at,n=mat3(pose)*n0;vt=t;vu=u;if(kind==3){q.xy+=vec2(.45,-.35)*q.z;q.z=.04;}vp=q;
   vec3 c=q-mid;float ca=cos(cam.x),sa=sin(cam.x),ce=cos(cam.y),se=sin(cam.y),X=ca*c.x+sa*c.y,Y=-sa*c.x+ca*c.y;
   float up=ce*c.z+se*Y,w=1.+(ce*Y-se*c.z)/look.x,ny=-sa*n.x+ca*n.y;
   vn=vec3(ca*n.x+sa*n.y,ce*n.z+se*ny,-(ce*ny-se*n.z));
   gl_Position=vec4(X*cam.z/cam.w+look.y*w,up*cam.z+look.z*w,1.1429*w-.857,w);}`;
 const FRAGMENT = `#version 300 es
 precision highp float;precision highp int;
-in vec3 vn,vp;in vec2 vt;uniform int kind;uniform float alpha,cut;uniform sampler2D ink;out vec4 o;
+in vec3 vn,vp;in vec2 vt;in float vu;uniform vec3 tint;uniform int kind;uniform float alpha,cut;uniform sampler2D ink;out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float block(vec2 p,vec2 a,vec2 b,float r){vec2 c=(a+b)*.5,s=(b-a)*.5-r,d=abs(p-c)-s;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
 float sheet(vec2 p){return min(block(p,vec2(0.),vec2(256.),7.),min(block(p,vec2(34.,-13.),vec2(84.,20.),6.),block(p,vec2(172.,-13.),vec2(222.,20.),6.)));} // with the two grips in front
 float line(vec2 p,float every,float wide){vec2 g=abs(fract(p/every-.5)-.5)*every,f=fwidth(p);vec2 l=1.-smoothstep(vec2(wide),vec2(wide)+f*1.2,g);return max(l.x,l.y)*(1.-smoothstep(.12,.4,max(f.x,f.y)/every));}
 const vec3 MAT=vec3(.169,.380,.322);
+const vec3 SAFE[6]=vec3[6](${SAFE.map((c) => `vec3(${[1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) / 255).toFixed(3))})`)});
 void main(){
   if(kind==1){float far=1.-smoothstep(150.,420.,length(vp.xy-128.)),l=max(line(vp.xy,10.,.12)*.35,line(vp.xy,50.,.3)*.75);
     vec3 c=mix(MAT,vec3(.44,.65,.57),l*far);float s=smoothstep(7.,-3.,sheet(vp.xy-vec2(4.,-5.)));o=vec4(c*(1.-.38*s),1.);return;}
@@ -36,10 +39,12 @@ void main(){
   if(kind==3){if(vp.z>cut+99.)discard;o=vec4(.05,.12,.08,.34*alpha);return;}
   if(kind==4){o=texture(ink,vt)*alpha;return;}
   if(vp.z>cut)discard;
+  if(kind==7){float a=.90+.10*max(0.,dot(normalize(vn),normalize(vec3(-.45,.75,.55)))); // flat colours, so they match the key
+    vec3 c=vu<0.?vec3(.66)-.10*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)/9.)):vu<.1?SAFE[0]:vu<.2?SAFE[1]:vu<1./3.?SAFE[2]:vu<.5?SAFE[3]:vu<1.?SAFE[4]:SAFE[5];o=vec4(c*a,alpha);return;}
   if(!gl_FrontFacing){o=vec4(.86,.63,.36,alpha);return;} // where it is cut open you look at the inside, as at a half finished print
   vec3 n=normalize(vn);float a=max(0.,dot(n,normalize(vec3(-.45,.75,.55)))),b=max(0.,dot(n,normalize(vec3(.7,.1,.5))));
   float f=fwidth(vp.z)/.2,layer=(1.-smoothstep(.2,.55,f))*(.5+.5*cos(vp.z*31.4159))*step(.02,f); // real 0.2 mm layers, seen when you come close
-  o=vec4(mix(vec3(.42,.53,.51),vec3(.965,.96,.935),clamp(.16+.74*a+.28*b,0.,1.))*(1.-.09*layer),alpha);}`;
+  o=vec4(mix(vec3(.42,.53,.51),vec3(.965,.96,.935),clamp(.16+.74*a+.28*b,0.,1.))*(1.-.09*layer)*tint,alpha);}`;
 
 export function View(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true });
@@ -51,7 +56,7 @@ export function View(canvas) {
     gl.attachShader(program, s);
   }
   gl.linkProgram(program); gl.useProgram(program);
-  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut'].map((n) => [n, gl.getUniformLocation(program, n)]));
+  const at = Object.fromEntries(['cam', 'look', 'mid', 'at', 'kind', 'alpha', 'cut', 'pose', 'bend', 'tint'].map((n) => [n, gl.getUniformLocation(program, n)]));
   const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
   const buffer = (a) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; };
   const flat = (x0, y0, x1, y1, z) => buffer(new Float32Array([x0, y0, z, x1, y0, z, x1, y1, z, x0, y0, z, x1, y1, z, x0, y1, z]));
@@ -69,8 +74,14 @@ export function View(canvas) {
     kept.set(p, { p: buffer(p), n: buffer(n), count: p.length / 3 });
     return kept.get(p);
   }
+  function dressed(b) { // a body may bring, for each corner, how near it is to giving way and how far it bends
+    const m = load(b.points);
+    if (b.near && !m.u) { m.u = buffer(b.near); m.d = buffer(b.bends); }
+    return m;
+  }
+  const STILL = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-  const cam = { az: -.38, el: .86, zoom: 1, moved: 0, mid: [128, 122, 0], radius: 168 }, out = { cam, cut: 1, growing: false, inset: { bottom: 0 } };
+  const cam = { az: -.38, el: .86, zoom: 1, moved: 0, mid: [128, 122, 0], radius: 168 }, out = { cam, cut: 1, growing: false, inset: { bottom: 0, more: 0 } };
   const calm = matchMedia('(prefers-reduced-motion:reduce)');
   let scene = { bodies: [], decals: [], high: 1 }, W = 1, H = 1, k = 1, oy = 0, move = null, asked = 0;
   const see = (b) => b.seen ?? 0;
@@ -95,35 +106,37 @@ export function View(canvas) {
     W = r.width || 1; H = r.height || 1;
     if (canvas.width !== Math.round(W * q)) canvas.width = Math.round(W * q);
     if (canvas.height !== Math.round(H * q)) canvas.height = Math.round(H * q);
-    const free = Math.max(80, H - out.inset.bottom);
-    k = cam.zoom * Math.min(free * 1.12, W * .96) / H / cam.radius; oy = out.inset.bottom / H;
+    const low = out.inset.bottom + out.inset.more, free = Math.max(80, H - low);
+    k = cam.zoom * Math.min(free * 1.12, W * .96) / H / cam.radius; oy = low / H;
     gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(.169, .380, .322, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
     gl.uniform4f(at.cam, cam.az, cam.el, k, W / H); gl.uniform4f(at.look, 3.4 * cam.radius, 0, oy, 0); gl.uniform3f(at.mid, ...cam.mid);
-    const go = (m, where, kind, alpha = 1, cut = 1e6) => {
+    const go = (m, where, kind, alpha = 1, cut = 1e6, b = {}) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, m.p); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
       if (m.n) { gl.bindBuffer(gl.ARRAY_BUFFER, m.n); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(1);
       if (m.t) { gl.bindBuffer(gl.ARRAY_BUFFER, corners); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(2);
+      for (const [i, a, n] of [[3, m.u, 1], [4, m.d, 3]]) if (a) { gl.bindBuffer(gl.ARRAY_BUFFER, a); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); } else gl.disableVertexAttribArray(i);
+      gl.uniformMatrix4fv(at.pose, false, b.pose?.() ?? STILL); gl.uniform1f(at.bend, b.bend?.() ?? 0); gl.uniform3f(at.tint, ...(b.tint ?? [1, 1, 1]));
       gl.uniform3f(at.at, ...where); gl.uniform1i(at.kind, kind); gl.uniform1f(at.alpha, alpha); gl.uniform1f(at.cut, cut); gl.drawArrays(gl.TRIANGLES, 0, m.count);
     };
     gl.disable(gl.DEPTH_TEST); go(mat, [0, 0, 0], 1); go(sheet, [0, 0, 0], 2);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     for (const d of scene.decals) { gl.bindTexture(gl.TEXTURE_2D, d.texture); go(d, [0, 0, 0], 4, see(d)); }
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); // each spot is darkened once
-    for (const b of scene.bodies) if (see(b) > .02) go(load(b.points), b.at, 3, see(b) * (b.ghost ? .45 : 1) * grow);
+    for (const b of scene.bodies) if (see(b) > .02) go(dressed(b), b.at, 3, see(b) * (b.ghost ? .45 : 1) * grow, 1e6, b);
     gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     const instead = out.instead?.({ cam: [cam.az, cam.el, k, W / H], look: [3.4 * cam.radius, 0, oy, 0], mid: cam.mid, w: canvas.width, h: canvas.height, load }); // print.js draws the open part itself
     gl.useProgram(program);
     for (const b of scene.bodies) {
       if (instead && b.cuts && b.show) continue;
-      const alpha = see(b) * (b.ghost ? .5 : 1), m = load(b.points), cut = grow < 1 && b.cuts ? grow * scene.high : 1e6;
+      const alpha = see(b) * (b.ghost ? .5 : 1), m = dressed(b), kind = b.near ? 7 : 0, cut = grow < 1 && b.cuts ? grow * scene.high : 1e6;
       if (alpha < .02) continue;
-      if (alpha > .98) { go(m, b.at, 0, 1, cut); continue; }
-      gl.colorMask(false, false, false, false); go(m, b.at, 0, 1, cut); gl.colorMask(true, true, true, true); // nearest faces only, so the inside does not shine through
-      gl.enable(gl.BLEND); go(m, b.at, 0, alpha, cut); gl.disable(gl.BLEND);
+      if (alpha > .98) { go(m, b.at, kind, 1, cut, b); continue; }
+      gl.colorMask(false, false, false, false); go(m, b.at, 0, 1, cut, b); gl.colorMask(true, true, true, true); // nearest faces only, so the inside does not shine through
+      gl.enable(gl.BLEND); go(m, b.at, kind, alpha, cut, b); gl.disable(gl.BLEND);
     }
     scene.onframe?.(project);
   }
-  // bodies: [{id, points, at, ghost, cuts}]; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
+  // bodies: [{id, points, at, ghost, cuts}], and if wanted pose() a matrix, tint, near and bends for each corner, bend() how much of it is shown; decals: [{id, picture (a canvas), x, y, w, h}] flat on the plate, x and y the lower left corner
   function set(next) {
     const old = new Map([...scene.bodies, ...scene.decals].map((b) => [b.id, b])), fade = [];
     const keep = (b) => { const was = old.get(b.id); old.delete(b.id); const it = { ...b, was: was ? see(was) : 0, seen: was ? see(was) : 0, show: 1 }; fade.push(it); return it; };
@@ -137,7 +150,7 @@ export function View(canvas) {
     for (const d of scene.decals) if (!old.has(d.id)) { gl.deleteTexture(d.texture); gl.deleteBuffer(d.p); }
     for (const b of old.values()) { b.was = see(b); b.show = 0; fade.push(b); (b.texture ? decals : bodies).push(b); }
     const used = new Set(bodies.map((b) => b.points));
-    for (const [p, m] of kept) if (!used.has(p) && kept.size > 30) { gl.deleteBuffer(m.p); gl.deleteBuffer(m.n); kept.delete(p); }
+    for (const [p, m] of kept) if (!used.has(p) && kept.size > 30) { gl.deleteBuffer(m.p); gl.deleteBuffer(m.n); gl.deleteBuffer(m.u ?? null); gl.deleteBuffer(m.d ?? null); kept.delete(p); }
     const same = scene.id === next.id, first = !scene.id;
     scene = { ...next, bodies, decals };
     const to = { mid: next.mid, radius: next.radius, ...(same ? {} : { az: next.az ?? -.38, el: next.el ?? .86, zoom: 1 }) };

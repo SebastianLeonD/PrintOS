@@ -20,14 +20,14 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from app import lines, parts, pictures, sizes
+from app import lines, parts, pictures, shows, sizes
 from app.chat import Chat, kill
 from core import __main__ as printos
 
 PHONE = 8871  # the port of its address on the owner's Tailscale
 PAGE = Path(__file__).with_name("page")
 FILES = {"/favicon.ico": ("icon.png", "image/png"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/view.js": ("view.js", "text/javascript"),
-         "/chat.js": ("chat.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
+         "/chat.js": ("chat.js", "text/javascript"), "/moves.js": ("moves.js", "text/javascript"), "/print.js": ("print.js", "text/javascript"), "/sizes.js": ("sizes.js", "text/javascript"),
          "/app.css": ("app.css", "text/css"), "/icon.png": ("icon.png", "image/png")}
 
 
@@ -102,8 +102,10 @@ class App:
 
     def get(self, path, q):
         if path == "/api/parts":
-            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name)) for name in parts.names()], gaps=parts.gaps(),
+            return dict(parts=[parts.show(name) | sizes.show(name) | dict(chat=self.doing(name), shows=shows.offered(name)) for name in parts.names()], gaps=parts.gaps(),
                         phone=dict(can=bool(shutil.which("tailscale")), url=self.phone and f"https://{self.phone['host']}"))
+        if path == "/api/shows":
+            return shows.fetch(q.get("name", ""), q.get("run", ""), q.get("study"))
         if path == "/api/busy":
             return dict(busy=self.busy())
         if path == "/api/chat":  # answers at once if something changed since `seen`, or when it does
