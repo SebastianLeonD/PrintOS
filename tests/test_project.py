@@ -330,7 +330,8 @@ class Project(Workbench):
         with zipfile.ZipFile(plate, "w") as z:
             for n, data in parts.items():
                 z.writestr(n, data)
-        self.assertIn("different_settings_to_system should be", self.run_("status", ok=False))
+        changed = {"different_settings_to_system": settings["different_settings_to_system"]}
+        self.assertIn("different_settings_to_system should be", printos.check(plate, changed, 1)[0][0])
 
     def test_orient_compares_and_changes_nothing(self):
         self.start()
