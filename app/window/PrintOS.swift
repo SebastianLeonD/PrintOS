@@ -10,7 +10,7 @@ import WebKit
 
     func applicationDidFinishLaunching(_: Notification) {
         web = WKWebView(frame: .zero); web.navigationDelegate = self; web.uiDelegate = self
-        web.underPageBackgroundColor = NSColor(red: 0.835, green: 0.863, blue: 0.89, alpha: 1)
+        web.underPageBackgroundColor = NSColor(red: 0.169, green: 0.380, blue: 0.322, alpha: 1)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "PrintOS"; window.appearance = NSAppearance(named: .aqua); window.backgroundColor = web.underPageBackgroundColor
         window.minSize = NSSize(width: 400, height: 520); window.isReleasedWhenClosed = false; window.contentView = web; window.center(); window.setFrameAutosaveName("main")
@@ -20,6 +20,7 @@ import WebKit
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool { window.makeKeyAndOrderFront(nil); return true }
 
     func start() {
+        web.loadHTMLString("<meta charset=utf-8><style>body{font:17px/1.5 'Avenir Next';background:#2b6152;color:#fff;display:grid;place-content:center;height:90vh;text-align:center}p{max-width:25rem;color:#dfeae4}h2{font:700 34px 'DIN Alternate'}</style><h2>Starting</h2><p>If macOS asks whether PrintOS may use your Documents folder, press Allow. Your designs are in there.</p>", baseURL: nil)
         let info = Bundle.main.infoDictionary ?? [:], folder = info["PrintOSFolder"] as? String ?? ""
         server.executableURL = URL(fileURLWithPath: info["PrintOSPython"] as? String ?? "/usr/bin/python3")
         server.arguments = ["-m", "app", "--window"]; server.currentDirectoryURL = URL(fileURLWithPath: folder)
@@ -41,7 +42,7 @@ import WebKit
     // Only our own page is shown here; a link to anywhere else opens in the browser.
     func webView(_: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
-        if url.host == home?.host && url.port == home?.port { return decisionHandler(.allow) }
+        if url.absoluteString == "about:blank" || url.host == home?.host && url.port == home?.port { return decisionHandler(.allow) }
         if action.navigationType == .linkActivated, ["https", "http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
         decisionHandler(.cancel)
     }
