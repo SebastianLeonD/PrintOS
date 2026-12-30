@@ -42,6 +42,16 @@ async function openIt(p) {
   const a = el('a'); a.href = URL.createObjectURL(file); a.download = p.file; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); // a browser may only download it
 }
 
+// On a phone: the sliced file goes to the phone's own list of apps. The phone alone knows which of them take it.
+const sliced = (p, data) => new File(data, p.file.replace(/\.3mf$/i, '.gcode.3mf'), { type: 'model/3mf' });
+const shares = (p) => far && !mac && navigator.canShare?.({ files: [sliced(p, ['x'])] });
+let handed = null; // fetched already, for when the phone wants a fresh tap
+async function shareIt(p) {
+  const id = `${p.name}/${p.run}`;
+  if (handed?.id !== id) handed = { id, file: sliced(p, [await ask(`/api/file?name=${encodeURIComponent(p.name)}&run=${p.run}`)]) };
+  try { await navigator.share({ files: [handed.file] }); } catch (e) { if (e.name === 'NotAllowedError') throw Error('The file is here now. Tap once more.'); if (e.name !== 'AbortError') throw e; } // Abort: the list was closed again
+}
+
 const WORD = { printed: 'Printed', ready: 'Ready to print', checked: 'Checks passed', blocked: 'Not ready', empty: 'Nothing sliced yet', broken: 'Can\'t be read' };
 const date = (d) => { const t = new Date(d.replace(' ', 'T')); return isNaN(t) ? d : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }); };
 const length = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.round(m)} min`;
@@ -230,7 +240,9 @@ function about(h, s, p) {
   const busy = p.job?.busy, a = el('div', 'acts'), job = (cls, name, text) => { const b = button(cls, name, () => { b.disabled = true; send(text); }); b.disabled = busy || !!p.chat; return b; };
   h.append(button('back', 'All parts', () => go('')), el('h1', '', p.title), el('p', `verdict ${wants(p) ? 'needs' : ''}`, busy ? 'Slicing now. This can take minutes.' : p.state === 'printed' ? 'Printed' : `${WORD[p.state]}${p.minutes && p.state !== 'blocked' ? `, ${length(p.minutes)} and ${p.grams} g` : ''}`)); (phone.matches ? s : h).append(a);
   const came = p.versions?.length < 2 && p.log.find((l) => l.kind === 'added'); if (came) s.append(el('p', 'quiet', came.text));
-  if (p.file && !busy && ['ready', 'printed'].includes(p.state)) { const b = button(p.state === 'ready' ? 'main' : 'other', OPEN, () => { b.disabled = true; b.textContent = 'Opening Bambu Studio'; const again = () => { b.disabled = false; b.textContent = OPEN; };
+  if (p.file && !busy && ['ready', 'printed'].includes(p.state)) { const phones = shares(p);
+    if (phones) { const s = button(p.state === 'ready' ? 'main' : 'other', 'Open in an app', () => { s.disabled = true; shareIt(p).catch(oops).finally(() => { s.disabled = false; }); }); a.append(s); }
+    const b = button(p.state === 'ready' && !phones ? 'main' : 'other', OPEN, () => { b.disabled = true; b.textContent = 'Opening Bambu Studio'; const again = () => { b.disabled = false; b.textContent = OPEN; };
     openIt(p).then(() => setTimeout(again, 5000), (e) => { again(); oops(e); }); }); a.append(b); } // its window needs some seconds
   if (p.state === 'checked' && !busy) a.append(job('main', 'Get it ready to print', JOBS.ready));
   const stale = p.why?.length && p.why.every((w) => w.startsWith('The design or settings changed after')); // nothing to fix, only to slice

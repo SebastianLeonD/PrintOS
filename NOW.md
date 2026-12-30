@@ -20,7 +20,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 - "Checks passed" says nothing about fit or strength.
 
 ## Not tried yet
-Bambu's estimate counts time-lapse steps even when none is recorded: compare one real print to confirm. No thread or gear from `bd_warehouse` has been printed. The owner using the app for a week. Photos and "See it on your desk" on a real iPhone, and a real Claude chat with photos. A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
+On a real iPhone: whether Bambu Handy shows up under "Open in an app". Bambu's estimate counts time-lapse steps even when none is recorded: compare one real print to confirm. No thread or gear from `bd_warehouse` has been printed. The owner using the app for a week. Photos and "See it on your desk" on a real iPhone, and a real Claude chat with photos. A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
 1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
