@@ -17,8 +17,8 @@ def read(path):
     return points
 
 
-def turn(points, degrees):
-    """Rotate about X, then Y, then Z, and drop the lowest point to the plate."""
+def rotate(points, degrees):
+    """Rotate about X, then Y, then Z, through the origin."""
     for axis, angle in enumerate(degrees):
         if angle:
             c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
@@ -29,6 +29,12 @@ def turn(points, degrees):
                 q[a], q[b] = c * p[a] - s * p[b], s * p[a] + c * p[b]
                 turned.append(q)
             points = turned
+    return points
+
+
+def turn(points, degrees):
+    """Rotate, and drop the lowest point to the plate."""
+    points = rotate(points, degrees)
     low = min(p[2] for p in points)
     return [(x, y, z - low) for x, y, z in points]
 

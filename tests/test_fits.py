@@ -1,0 +1,215 @@
+"""Two parts together, sizes read off a mesh, and the four pictures, on shapes whose answers are worked out by hand."""
+import contextlib
+import io
+import math
+import random
+import struct
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+from core import __main__ as printos
+from core import look, stl
+from test_project import Workbench, box
+
+
+def tetra(*corners):
+    a, b, c, d = corners
+    points = [a, c, b, a, b, d, a, d, c, b, c, d]
+    return points if stl.volume(points) > 0 else [p for i in range(0, 12, 3) for p in reversed(points[i:i + 3])]
+
+
+def frame(hole, outer, height):
+    """A plate with a square hole, made of four blocks that touch: their shared faces are no gap."""
+    return (box((-outer, -hole), (-outer, outer), height) + box((hole, outer), (-outer, outer), height)
+            + box((-hole, hole), (-outer, -hole), height) + box((-hole, hole), (hole, outer), height))
+
+
+def pixels(path):
+    data = path.read_bytes()
+    wide, high = struct.unpack(">II", data[16:24])
+    at = data.index(b"IDAT")
+    raw = zlib.decompress(data[at + 4:at + 4 + struct.unpack(">I", data[at - 4:at])[0]])
+    row = 3 * wide + 1
+    assert len(raw) == row * high
+    return [[tuple(raw[y * row + 1 + 3 * x:y * row + 4 + 3 * x]) for x in range(wide)] for y in range(high)]
+
+
+class Together(unittest.TestCase):
+    def test_play_in_a_hole(self):
+        # An 8 mm square pin, moved 0.1 off centre in an 8.4 mm hole, its head resting on the plate.
+        pin = [(x + 0.1, y, z) for x, y, z in box((-4, 4), (-4, 4), (-9, 6)) + box((-7, 7), (-7, 7), (6, 9))]
+        told = look.together(pin, frame(4.2, 12, (0, 6)))
+        self.assertIsNone(told["deepest"])
+        far = {way: found and round(found[0], 3) for way, found in told["free"].items()}
+        self.assertEqual(far, {(0, 1): 0.1, (0, -1): 0.3, (1, 1): 0.2, (1, -1): 0.2, (2, 1): None, (2, -1): 0})
+        at = told["free"][0, 1][1]
+        self.assertAlmostEqual(at[0], 4.1)
+        self.assertTrue(-4 < at[1] < 4 and 0 < at[2] < 6)
+
+    def test_into_each_other(self):
+        told = look.together(box((0, 10), (0, 10), (0, 10)), box((9, 20), (-5, 5), (2, 7)))  # 1 x 5 x 5
+        deep, at, axis = told["deepest"]
+        self.assertEqual((round(deep, 6), axis), (1, 0))
+        self.assertAlmostEqual(told["shared"], 25, delta=0.5)
+        for value, low, high in zip(at, (9, 0, 2), (10, 5, 7)):
+            self.assertTrue(low < value < high)
+
+    def test_a_slope(self):
+        # A point 0.5 above a slope of 45 degrees: 0.5 down, and 0.5 sideways towards it.
+        slope = [(x, y, z) for x, y, z in tetra((0, -20, 0), (0, 20, 0), (-20, 0, 0), (0, 0, 20))]
+        self.assertGreater(stl.volume(slope), 0)
+        block = box((0.5, 10), (-0.5, 0.5), (3, 4))
+        told = look.together(block, slope)
+        self.assertAlmostEqual(told["free"][0, -1][0], 0.5, delta=0.01)
+        self.assertIsNone(told["free"][0, 1])
+
+    def test_random_blocks_agree_with_arithmetic(self):
+        dice = random.Random(7)
+        for _ in range(25):
+            a, b = ([tuple(sorted((c := dice.uniform(-6, 6), c + dice.uniform(2, 9)))) for _ in range(3)] for _ in range(2))
+            shared = [min(p[1], q[1]) - max(p[0], q[0]) for p, q in zip(a, b)]
+            told = look.together(box(*a), box(*b))
+            if min(shared) > 0.3:
+                self.assertAlmostEqual(told["deepest"][0], min(shared), delta=1e-6)
+                self.assertAlmostEqual(told["shared"] / math.prod(shared), 1, delta=0.25)
+            elif sum(s < -0.01 for s in shared) == 1 and sum(s > 0.3 for s in shared) == 2:
+                axis = next(i for i, s in enumerate(shared) if s < -0.01)
+                way = 1 if a[axis][0] < b[axis][0] else -1
+                self.assertIsNone(told["deepest"])
+                self.assertAlmostEqual(told["free"][axis, way][0], -shared[axis], delta=1e-6)
+                self.assertIsNone(told["free"][axis, -way])
+
+    def test_every_ray_through_a_closed_shape_comes_out_again(self):
+        dice = random.Random(3)
+        for _ in range(20):
+            shape = tetra(*(tuple(float(dice.randint(0, 12)) for _ in range(3)) for _ in range(4)))
+            if stl.volume(shape) < 20:
+                continue
+            low, high = look.box(shape)
+            for axis in range(3):
+                # On whole numbers, where rays run exactly through corners and edges.
+                u, v = (axis + 1) % 3, (axis + 2) % 3
+                grid = low[u], low[v], 0.25, 60, 60
+                found, bad = look.plastic(shape, axis, grid)
+                self.assertEqual(bad, 0)
+                self.assertAlmostEqual(sum(b - a for runs in found.values() for a, b in runs) / 16 / stl.volume(shape), 1, delta=0.12)
+
+    def test_an_open_model_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "not closed"):
+            look.together(box((0, 10), (0, 10), (0, 10))[6:], box((2, 4), (2, 4), (2, 4)))
+
+
+class Commands(Workbench):
+    def say(self, *words, ok=True):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                printos.main([str(w) for w in words])
+                error = ""
+            except ValueError as exc:
+                error = str(exc)
+        self.assertEqual(not error, ok, error or out.getvalue())
+        return out.getvalue() + error
+
+    def put(self, name, points):
+        path = self.p / "inputs" / name
+        stl.write(path, points)
+        return path
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def test_fits(self):
+        lid, tub = self.put("lid.stl", box((-4, 4), (-4, 4), (0, 6))), self.put("tub.stl", frame(4.2, 12, (0, 6)))
+        said = self.say("fits", lid, tub)
+        for line in ("No plastic in the same place", "+X: 0.20 mm", "-Y: 0.20 mm", "+Z: nothing met", "can be missed"):
+            self.assertIn(line, said)
+        self.assertNotIn("all six", said)
+        self.assertTrue((self.p / "view/fits lid tub.png").is_file())
+        self.assertIn("INTO EACH OTHER: 9.", self.say("fits", lid, tub, "--move=0.4,0,0", ok=False))  # 0.2 x 8 x 6 = 9.6
+        self.assertIn("+X: 0.20 mm", self.say("fits", lid, tub, "--turn=0,0,90"))
+        self.assertIn("do not come beside", self.say("fits", lid, tub, "--move=50,50,50", ok=False))
+        self.assertIn("three numbers", self.say("fits", lid, tub, "--move=1,2", ok=False))
+        self.assertIn("three numbers", self.say("fits", lid, tub, "--move=1,2,nan", ok=False))
+
+    def test_locked_in(self):
+        ball, shell = self.put("ball.stl", box((1, 4), (1, 4), (1, 4))), self.put("shell.stl", box((-3, 8), (-3, 8), (-3, 8)) + box((0, 5), (0, 5), (0, 5), inside_out=True))
+        self.assertIn("all six sides", self.say("fits", ball, shell))
+
+    def test_measure(self):
+        both = self.put("both.stl", box((50, 53), (0, 3), (0, 3)) + frame(4, 12, (0, 6)))
+        said = self.say("measure", both)
+        self.assertIn("X -12.00 to 53.00 (65.00 mm)", said)
+        self.assertIn("square to Z: 0.00 (-, ", said)
+        said = self.say("measure", both, "--at=0,0,3")
+        self.assertIn("X: the point is in air. plastic -12.00 to -4.00 (8.00), gap 8.00; plastic 4.00 to 12.00 (8.00)", said)
+        self.assertIn("Z: the point is in air. no plastic", said)
+        self.assertIn("Z: the point is in plastic. plastic 0.00 to 6.00 (6.00)", self.say("measure", both, "--at=8,0,3"))
+        self.assertIn("X 50.00 to 53.00", self.say("measure", f"{both}#{len(stl.bodies(stl.read(both)))}"))
+        for wrong in ("#0", "#x", "#99"):
+            self.assertIn("separate bodies", self.say("measure", f"{both}{wrong}", ok=False))
+        self.assertIn("not an STL", self.say("measure", self.p / "gone.stl", ok=False))
+
+    def test_pictures(self):
+        hollow = self.put("hollow.stl", box((0, 40), (0, 20), (0, 20)) + box((5, 35), (5, 15), (5, 15), inside_out=True))
+        said = self.say("look", hollow, "--cut", "Y=10", "--cut", "x=20")
+        self.assertIn("bottom left: cut at Y 10.0, seen from -Y, 43 mm wide", said)
+        seen = pixels(self.p / "view/look hollow.png")
+        half = look.TILE + 2
+        cut = [px for row in seen[half:] for px in row[:look.TILE]]
+        scale = (look.TILE / 43.2) ** 2
+        self.assertAlmostEqual(cut.count(look.CUT[0]) / scale, 40 * 20 - 30 * 10, delta=15)  # what the knife touches
+        self.assertNotIn(look.CUT[0], [px for row in seen[:look.TILE] for px in row])  # nothing is open from outside
+        self.assertIn("misses", self.say("look", hollow, "--cut", "Y=30", ok=False))
+        self.assertIn("--cut needs", self.say("look", hollow, "--cut", "30", ok=False))
+        self.assertIn("two cuts", self.say("look", hollow, *["--cut", "X=1"] * 3, ok=False))
+
+    def test_the_cut_leaves_the_far_half(self):
+        # A peg only on the +Y half. Looking from -Y at the cut it is there, looking from +X as well.
+        peg = self.put("peg.stl", box((0, 20), (0, 20), (0, 4)) + box((14, 18), (14, 18), (4, 16)))
+        for cut, there in (("Y=10", True), ("Y=19", False), ("X=10", False), ("X=19", True)):
+            self.say("look", peg, "--cut", cut)
+            tile = [row[:look.TILE] for row in pixels(self.p / "view/look peg.png")[look.TILE + 2:]]
+            self.assertEqual(any(px != look.PAPER for row in tile[:look.TILE // 2] for px in row), there, cut)
+
+    def test_a_picture_never_lands_in_inputs_or_in_printos(self):
+        self.put("a.stl", box((0, 9), (0, 9), (0, 9)))
+        self.run_("slice", "--why", "x")
+        self.say("look", self.p / "inputs/a.stl")
+        self.assertFalse(list((self.p / "inputs").glob("*.png")))
+        self.run_("status")  # still current
+        stl.write(self.root / "loose.stl", box((0, 9), (0, 9), (0, 9)))
+        self.say("look", self.root / "loose.stl")
+        self.assertTrue((self.root / ".printos/drawings/look loose.png").is_file())
+
+    def test_every_slice_has_its_pictures(self):
+        self.put("clip.stl", box((0, 10), (0, 20), (0, 30)))
+        self.assertIn("look.png", self.run_("slice", "--why", "x"))
+        self.assertTrue((self.p / "runs/run-0001/look.png").read_bytes().startswith(b"\x89PNG"))
+        with mock.patch.object(look, "sheet", side_effect=RuntimeError("no")):
+            said = self.run_("slice", "--why", "x")
+        self.assertIn("No look.png: RuntimeError no", said)
+        self.assertIn("preview.png", said)
+        self.run_("ready", self.target)
+
+    def test_sizes_nobody_measured_are_told(self):
+        size = dict(what="neck", mm=10, along="X")
+        self.config(sizes=[size])
+        self.assertIn("1 of 1 sizes do not say where they come from", self.run_("slice", "--why", "x"))
+        for kind, words in printos.SOURCES.items():
+            self.config(sizes=[size | {"from": kind}])
+            said, unsure = self.run_("slice", "--why", "x"), kind in ("photo", "guess")
+            self.assertNotIn("do not say", said)
+            self.assertEqual(f"NOT MEASURED, {words}: neck (10 mm)" in said, unsure)
+            self.assertEqual("NOT MEASURED" in self.page(), unsure)
+            self.assertEqual("ask for a ruler" in self.run_("ready", self.target), unsure)
+        for wrong in ("Owner", "", None, ["guess"], 3):
+            self.config(sizes=[size | {"from": wrong}])
+            self.assertIn("sizes in project.json must be", self.run_("status", ok=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

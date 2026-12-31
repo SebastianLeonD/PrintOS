@@ -255,6 +255,8 @@ function about(h, s, p) {
     if (p.result) s.append(el('p', 'said', p.result.text)); else if (p.older) s.append(el('p', 'quiet said', `An earlier version, ${date(p.older.date)}: ${p.older.text}`));
     if (p.state === 'empty' && p.log[0]) s.append(el('p', 'said', p.log[0].text));
     if (p.run && p.shape && p.shape !== p.run) s.append(el('p', 'quiet', `You still see version ${+p.shape.slice(4)}: version ${+p.run.slice(4)} stopped before it had a shape.`));
+    if (['ready', 'checked'].includes(p.state) && p.unsure?.length) s.append(el('div', 'beside', null, el('p', 'quiet', `Nobody measured: ${p.unsure.map((z) => `${z.what} (${z.mm} mm, ${z.how})`).join('; ')}. If it has to fit, measure it before you print.`),
+      button('other', 'I measured it', () => { typing.value = `I measured ${p.unsure.length === 1 ? `${p.unsure[0].what}: ` : 'the real thing: '}`; typing.focus(); grow(); })));
     const missing = Object.entries(p.tests || {}).filter(([, v]) => !v).map(([k]) => TESTS[k]);
     if (['ready', 'checked'].includes(p.state) && missing.length) s.append(el('div', 'beside', null, el('p', 'quiet', `Never tested: ${missing.join(' and ')}. Fine if nothing carries weight or moves.`), job('other', 'Test it', JOBS.test(missing))));
   }

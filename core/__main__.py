@@ -21,11 +21,13 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-from core import clip, heat, motion, slicer, stl, strength
+from core import clip, heat, look, motion, slicer, stl, strength
 from core.check import check
 
 ROOT = Path(__file__).resolve().parents[1]
 DECIDE = ("wall_loops", "sparse_infill_density", "enable_support")
+SOURCES = dict(owner="measured on the real thing", maker="from its maker's drawing or a standard", printed="settled by a fit test",
+               choice="our own choice, nothing real has to fit it", photo="read off a photo", guess="guessed")
 POSES = [(0, 0, 0), (90, 0, 0), (-90, 0, 0), (180, 0, 0), (0, 90, 0), (0, -90, 0)]
 
 
@@ -56,17 +58,18 @@ def load(project):
             raise ValueError(f"{key} in project.json must be {wanted}")
 
     def asked(size):
-        return (isinstance(size, dict) and set(size) <= {"what", "mm", "along", "at", "in", "model", "within"}
+        return (isinstance(size, dict) and set(size) <= {"what", "mm", "along", "at", "in", "model", "within", "from"}
                 and isinstance(size.get("what"), str) and size.get("along") in ("X", "Y", "Z")
                 and all(type(v) in (int, float) and 0 < v < 1e4 for v in (size.get("mm"), size.get("within", 0.1)))
                 and ("within" not in size or size["within"] <= size["mm"] / 2)
                 and ("at" not in size or isinstance(size["at"], list) and len(size["at"]) == 3
                      and all(type(v) in (int, float) and abs(v) < 1e4 for v in size["at"]))
+                and str(size.get("from", "guess")) in SOURCES
                 and size.get("in", "gap") in ("gap", "plastic")
                 and (size.get("model") is None or isinstance(size["model"], str) and size["model"].lower().endswith(".stl")))
     if not isinstance(config.get("sizes", []), list) or not all(map(asked, config.get("sizes", []))):
         raise ValueError('sizes in project.json must be a list such as [{"what": "hole for the pin", "mm": 8.2, "along": "X", '
-                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be an .stl file, and "within" at most half of "mm". See skills/design/SKILL.md')
+                         '"at": [0, 0, 5], "in": "gap"}]. "model" must be an .stl file, "within" at most half of "mm", and "from" one of ' + ", ".join(SOURCES) + '. See skills/design/SKILL.md')
     kinds = {"wall_loops": r"\d+", "sparse_infill_density": r"\d+(\.\d+)?%", "enable_support": r"[01]"}
     examples = {"wall_loops": "a whole number", "sparse_infill_density": 'a percentage, such as "15%"', "enable_support": "true or false"}
     for key, value in config["settings"].items():
@@ -277,7 +280,10 @@ def slice_run(project, config, why):
         run["measured"] = measure(config, folder / "source")
         run["pieces"] = {m.name: len(stl.bodies(stl.read(m))) for m in models}
         placed, run["sizes"] = place(models, folder, config["rotate"])
-        plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
+        with ThreadPoolExecutor(1) as beside:  # drawn while Bambu Studio works, so it costs next to no time
+            pictures = beside.submit(save_look, folder, models)
+            plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
+            run["look"] = pictures.result()
         for path in placed:
             path.unlink()
         run["problems"], run["facts"] = check(plate, want, len(placed))
@@ -290,6 +296,17 @@ def slice_run(project, config, why):
     save(folder / "run.json", run)
     save_preview(folder)
     return folder
+
+
+def save_look(folder, models):
+    """Four pictures of the models as drawn: above, below, and cut open twice."""
+    try:
+        points = [stl.read(m) for m in models]
+        if sum(map(len, points)) > 3 * 200_000:
+            return ["No look.png: too many triangles to draw each time. Use look if you need it"]
+        return look.sheet(points, folder / "look.png")
+    except Exception as exc:
+        return [f"No look.png: {type(exc).__name__} {exc}"]  # a picture is a convenience, never a reason to fail
 
 
 def save_preview(folder):
@@ -323,6 +340,15 @@ def status(project, config):
     return folder, [], check(plate, want, len(config["models"]))[0]
 
 
+def unsure(sizes):
+    """What to tell the owner about sizes that nobody measured. Three failed prints came from sizes read off a photo."""
+    lines = [f"NOT MEASURED, {SOURCES[kind]}: " + "; ".join(f"{s['what']} ({s['mm']} mm)" for s in found)
+             for kind in ("photo", "guess") if (found := [s for s in sizes if s.get("from") == kind])]
+    if unsaid := sum("from" not in s for s in sizes):
+        lines.append(f'{unsaid} of {len(sizes)} sizes do not say where they come from. Add "from" to each: {", ".join(SOURCES)}')
+    return lines
+
+
 def summary(run):
     facts = run.get("facts")
     if not facts:
@@ -338,6 +364,7 @@ def summary(run):
     lines += [f"{name}: {n} separate bod{'y' if n == 1 else 'ies'} in the model" for name, n in run.get("pieces", {}).items()]
     lines += [f"Bambu Studio warns: {w}" for w in facts.get("warnings", [])]
     lines += run.get("measured") or ["No sizes under sizes in project.json, so nothing compared the model with the request"]
+    lines += unsure(choices.get("sizes", []))
     if not choices["build"]:
         lines.append("Models used as given, not rebuilt from a design script")
     return lines
@@ -420,6 +447,9 @@ def ready(project, config, target, reason):
     print(f"Copied to {target}. Nothing was sent to the printer.")
     print("\n".join(summary(record(folder))))
     done = {event["kind"] for event in history(project) if event.get("run") == folder.name}
+    if any(size.get("from") in ("photo", "guess") for size in config.get("sizes", [])):
+        print("Before the owner prints: name the sizes that are NOT MEASURED and ask for a ruler or caliper on the one that decides the fit. "
+              "If they can't measure it, offer a test piece first: only the place that has to fit, in three sizes. See skills/fit/SKILL.md")
     if left := [name for name in ("strength", "motion") if name not in done]:
         print(f"Never run on this version: {', '.join(left)}. Fine only if nothing carries weight or moves. Snap hooks need clip")
     print(f"Show the owner {folder / 'preview.png'}. After it prints, ask how it came out and record it with note --result.")
@@ -643,6 +673,18 @@ def arguments(argv):
     sub = add("note", "record a decision, or with --result how a print came out")
     sub.add_argument("text")
     sub.add_argument("--result", action="store_true")
+    sub = add("look", "draw four pictures: from above, from below, and cut open twice. Several files are drawn together", project=False)
+    sub.add_argument("files", nargs="+", metavar="FILE", help="STL or 3MF. FILE.stl#2 is its second largest body")
+    sub.add_argument("--cut", action="append", default=[], metavar="Y=12.5", help="cut here, twice at most. Through the middle unless given")
+    sub.add_argument("--near", metavar="X,Y,Z", help="show the cuts close by, 24 mm around this place")
+    sub = add("measure", "read sizes off any STL or 3MF: bodies, flat faces, and the walls and gaps through a point", project=False)
+    sub.add_argument("file", metavar="FILE", help="STL or 3MF. FILE.stl#2 is its second largest body")
+    sub.add_argument("--at", action="append", metavar="X,Y,Z", help="list plastic and gaps along X, Y and Z through here, as --at=0,-5,3")
+    sub = add("fits", "put two parts together: do they run into each other, and how much play is there each way", project=False)
+    sub.add_argument("first", metavar="FILE", help="the part that is moved. FILE.stl#2 is its second largest body")
+    sub.add_argument("second", metavar="FILE", help="the part that stays")
+    sub.add_argument("--turn", metavar="X,Y,Z", help="turn the first by these degrees about the origin, before it is moved")
+    sub.add_argument("--move", metavar="X,Y,Z", help="move the first by this many mm, as --move=0,0,-3")
     sub = add("heat", "estimate whether a part gets hot enough to soften", project=False)
     sub.add_argument("material", help="PLA, PETG, or the softening temperature in C from the filament's data sheet")
     sub.add_argument("--watts", required=True, metavar="LOW,HIGH", help="heat given off inside the box or into the spot")
@@ -703,6 +745,8 @@ def main(argv=None):
         raise SystemExit(subprocess.run(["cad", *words], cwd=cwd).returncode)
     if args.command == "heat":
         return heat.answer(args)
+    if args.command in ("look", "measure", "fits"):
+        return getattr(look, f"answer_{args.command}")(args)
     if args.command == "clip":
         return clip.answer(args)
     project = args.project.resolve()
@@ -745,8 +789,9 @@ def main(argv=None):
         if folder:
             print("\n".join(summary(record(folder))))
         if not failed:
-            print(f"Checks passed for {folder.name}. Look at {folder / 'preview.png'} too: "
-                  "checks cannot tell whether it is the object the owner wanted.")
+            seen = "look.png" if (folder / "look.png").is_file() else "preview.png"
+            print(f"Checks passed for {folder.name}. Now open {folder / seen}: checks cannot tell whether it is the object the owner wanted.")
+            print("\n".join(record(folder).get("look", [])))
     printed, answered = handed_over(project)
     if args.command not in ("note", "ready") and not answered:
         print(f"Nobody has recorded how {printed} printed. Ask the owner, then use note --result.")
