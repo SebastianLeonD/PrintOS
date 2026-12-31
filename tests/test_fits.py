@@ -96,6 +96,44 @@ class Together(unittest.TestCase):
                 self.assertEqual(bad, 0)
                 self.assertAlmostEqual(sum(b - a for runs in found.values() for a, b in runs) / 16 / stl.volume(shape), 1, delta=0.12)
 
+    def test_flat_faces(self):
+        self.assertEqual([look.levels(box((0, 40), (0, 20), (3, 13)), axis)[0] for axis in range(3)],
+                         [[(0, 200, False), (40, 200, True)], [(0, 400, False), (20, 400, True)], [(3, 800, False), (13, 800, True)]])
+
+    def test_the_eye_turns_things_without_bending_or_mirroring_them(self):
+        near = lambda *eye: look.seen_from([(1, 0, 0), (0, 1, 0), (0, 0, 1)], *eye)
+        for got, wanted in ((near(0, 0), [(1, 0, 0), (0, 1, 0), (0, 0, 1)]), (near(-90, 0), [(0, 1, 0), (-1, 0, 0), (0, 0, 1)]),  # from +X: Y to the right. From -Y: X to the right
+                            (near(-90, 90), [(0, 1, 0), (0, 0, 1), (1, 0, 0)])):  # from above: X to the right, Y up
+            for a, b in zip(got, wanted):
+                for value, right in zip(a, b):
+                    self.assertAlmostEqual(value, right)
+        dice = random.Random(5)
+        for _ in range(20):
+            x, y, z = near(dice.uniform(-180, 180), dice.uniform(-90, 90))
+            cross = [x[k - 2] * y[k - 1] - x[k - 1] * y[k - 2] for k in range(3)]
+            for value, right in zip(cross, z):
+                self.assertAlmostEqual(value, right)
+            self.assertAlmostEqual(math.hypot(*x), 1)
+
+    def test_what_is_in_front_is_drawn_in_front(self):
+        dice, seen = random.Random(9), set()
+        for _ in range(3):
+            shapes = [tetra(*([dice.uniform(0, 10) for _ in range(3)] for _ in range(4))) for _ in range(2)]
+            with mock.patch.object(look, "TILE", 60):
+                picture = look.draw(shapes, (-90, 90), ([0, 0], 10))
+                step = 10 / 60
+                tops = [look.plastic(shape, 2, (0.3717 * step, 0.4331 * step, step, 60, 60))[0] for shape in shapes]
+            for ray in range(3600):
+                heights = [top.get(ray, [(0, -1)])[-1][1] if top.get(ray) else -1 for top in tops]
+                j, i = divmod(ray, 60)
+                red, _, blue = picture[3 * ((59 - j) * 60 + i):][:3]
+                if max(heights) < 0:
+                    self.assertIn((red, blue), ((255, 255), (look.INK[0], look.INK[2])))
+                elif abs(heights[0] - heights[1]) > 0.01 and red != look.INK[0]:
+                    self.assertEqual(red < blue, heights[1] > heights[0])  # the second model is blue
+                    seen.add(heights[1] > heights[0])
+        self.assertEqual(seen, {True, False})
+
     def test_an_open_model_is_refused(self):
         with self.assertRaisesRegex(ValueError, "not closed"):
             look.together(box((0, 10), (0, 10), (0, 10))[6:], box((2, 4), (2, 4), (2, 4)))
@@ -149,6 +187,10 @@ class Commands(Workbench):
         self.assertIn("Z: the point is in air. no plastic", said)
         self.assertIn("Z: the point is in plastic. plastic 0.00 to 6.00 (6.00)", self.say("measure", both, "--at=8,0,3"))
         self.assertIn("X 50.00 to 53.00", self.say("measure", f"{both}#{len(stl.bodies(stl.read(both)))}"))
+        many = self.put("many.stl", [p for i in range(14) for p in box((5 * i, 5 * i + 2), (0, 2), (0, 2))])
+        self.assertIn("and 2 smaller", self.say("measure", many))
+        self.assertIn("and 2 more", self.say("measure", many, "--at=1,1,1"))
+        self.assertNotIn("smaller", self.say("measure", self.put("one.stl", box((0, 2), (0, 2), (0, 2)))))
         for wrong in ("#0", "#x", "#99"):
             self.assertIn("separate bodies", self.say("measure", f"{both}{wrong}", ok=False))
         self.assertIn("not an STL", self.say("measure", self.p / "gone.stl", ok=False))
