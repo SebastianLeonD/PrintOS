@@ -613,7 +613,7 @@ class Sizes(Workbench):
         make = f"import shutil; shutil.copy(r'{self.root / 'maker.stl'}', 'part.stl'); shutil.copy(r'{self.root / 'maker.stl'}', 'clip.stl')"
         self.config(build=[sys.executable, "-c", make])
         said = self.ask(dict(what="part", mm=7, along="X", model="part.stl"))
-        self.assertIn("part: asked 7 mm, measured 7.00 mm along X (whole model), in part.stl, which is not printed", said)
+        self.assertIn("part: asked 7 mm, measured 7.00 mm along X (whole model), in part.stl, which is not one of the printed files", said)
         stl.write(self.p / "inputs/part.stl", box((0, 7), (0, 7), (0, 7)))  # an old one, which the script no longer writes
         self.config(build=[sys.executable, "-c", make.replace("'part.stl'", "'other.stl'")])
         self.assertIn("did not write it", self.ask(dict(what="part", mm=7, along="X", model="part.stl"), ok=False))
@@ -633,20 +633,20 @@ class Sizes(Workbench):
         self.ask(dict(what="length", mm=40, along="X"))
         run = printos.record(self.p / "runs/run-0001")
         run["facts"]["warnings"] = ["bed_too_hot"]
-        self.assertIn("Bambu Studio warns: bed_too_hot", printos.summary(run))
+        self.assertIn("Bambu Studio warns: bed_too_hot", printos.summary(run, printos.load(self.p)))
 
     def test_ready_needs_a_size_of_what_is_printed(self):
         stl.write(self.p / "inputs/gauge.stl", box((0, 7), (0, 7), (0, 7)))
         self.ask(dict(what="gauge", mm=7, along="X", model="gauge.stl"))
-        self.assertIn("size of what is printed", self.run_("ready", self.target, ok=False))
+        self.assertIn("Point at least one at clip.stl", self.run_("ready", self.target, ok=False))
         said = self.ask(dict(what="length", mm=40, along="X", model="./clip.stl"), dict(what="gauge", mm=7, along="X", model="gauge.stl"))
-        self.assertIn("(whole model), in gauge.stl, which is not printed", said)
+        self.assertIn("(whole model), in gauge.stl, which is not one of the printed files", said)
         self.assertNotIn("clip.stl, which is not", said)
         self.run_("ready", self.target)
 
     def test_ready_needs_a_size(self):
         self.ask()
-        self.assertIn("Nobody wrote down a size", self.run_("ready", self.target, ok=False))
+        self.assertIn("No size is measured in a file that is printed", self.run_("ready", self.target, ok=False))
         self.assertFalse(self.target.exists())
         self.assertIn("1 separate body", self.ask(dict(what="length", mm=40, along="X")))
         self.run_("ready", self.target)

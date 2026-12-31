@@ -164,6 +164,18 @@ class Together(unittest.TestCase):
                     self.assertAlmostEqual(got[0], wanted, delta=0.05)
                     compared += 1
 
+    def test_resting_and_sliding_edges_are_no_obstacle(self):
+        slide = [[(x, y + x / 32, z) for x, y, z in b] for b in (box((0, 8), (-2, 0), (0, 4)), box((1, 7), (0, 2), (4, 8)))]
+        self.assertIsNone(look.together(*slide)["free"][2, 1])
+        rest = tetra((-5, 0, 0), (5, 0, 0), (0, 5, 0), (0, 5, 5)), tetra((0, -5, 0), (0, 5, 0), (5, 0, 0), (5, 0, -5))
+        self.assertIsNone(look.together(*rest)["free"][2, 1])
+        self.assertAlmostEqual(look.together(*rest)["free"][2, -1][0], 0, delta=0.01)
+
+    def test_a_ramp_that_hardly_leans(self):
+        a = [(x, y + x / 125, z) for x, y, z in box((0, 2), (0, 2), (0, 4))]
+        b = [(x, y + (x - 0.2) / 125, z) for x, y, z in box((0, 4.5), (-2, 0), (-1, 5))] + box((10, 11), (-2, 2), (-1, 5))
+        self.assertLess(look.together(a, b)["free"][0, 1][0], 0.7)  # 0.2, plus what 0.002 of pull is worth on 1 in 125
+
     def test_the_way_in(self):
         # A bar with a 1 mm bump under it slides along X over a floor that has a 0.6 mm step from 20 to 22.
         bar = box((0, 10), (0, 5), (1, 3)) + box((0, 2), (0, 5), (0, 1))
@@ -273,6 +285,10 @@ class Commands(Workbench):
         said = self.say("fits", wide, tub, "--from=0,0,-20")  # 1 mm of the nose is over the edge, from 1 above to 8 below
         self.assertIn("from 8.0", said.replace("7.99", "8.0"))
         self.assertIn("about 0.80 mm deep along X", said)
+        ribs = self.put("ribs.stl", [p for i in range(3, 24, 3) for p in box((i, i + 1), (0, 1), (0, 1))])
+        self.assertEqual(self.say("fits", self.put("one.stl", box((0, 1), (0, 1), (0, 1))), ribs, "--from=24,0,0").count("mm before its place"), 7)
+        rail, shoe = self.put("rail.stl", box((10, 30), (0, 4), (0, 4))), self.put("shoe.stl", box((0, 5), (3.95, 6), (0, 4)))
+        self.assertIn("0.05 mm deep along Y", self.say("fits", shoe, rail, "--from=36,0,0"))  # less than there is between two rays
         for way in ("0,0,0", "1,1,0", "x"):
             self.assertIn("--from", self.say("fits", lid, tub, f"--from={way}", ok=False))
         self.assertIn("cut at X 1.0", self.say("fits", lid, tub, "--near=1,2,3"))
@@ -389,6 +405,17 @@ class Commands(Workbench):
         with mock.patch.object(look, "sheet", side_effect=forever), mock.patch.object(printos.slicer, "run", side_effect=fails):
             self.assertIn("the slicer broke", self.run_("slice", "--why", "x", ok=False))
         self.assertLess(time.monotonic() - began[0], 10)
+
+    def test_a_slice_that_failed_never_borrows_the_success_of_another(self):
+        whole = printos.slice_run
+
+        def overtaken(project, config, why):
+            with mock.patch.object(printos.slicer, "run", side_effect=ValueError("the slicer broke")):
+                mine = whole(project, config, why)
+            whole(project, config, "the other")
+            return mine
+        with mock.patch.object(printos, "slice_run", overtaken):
+            self.assertIn("the slicer broke", self.run_("slice", "--why", "x", ok=False))
 
     def test_saying_where_a_size_comes_from_needs_no_new_slice(self):
         size = dict(what="length", mm=10, along="X")

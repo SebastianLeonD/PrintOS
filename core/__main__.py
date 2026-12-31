@@ -309,10 +309,10 @@ def slice_run(project, config, why):
 def save_look(folder, models, halt):
     """Four pictures of the models as drawn: above, below, and cut open twice."""
     try:
+        until = time.monotonic() + 30
         points = [stl.read(m) for m in models]
         if sum(map(len, points)) > 3 * 200_000:
             return ["No look.png: too many triangles to draw each time. Use look if you need it"]
-        until = time.monotonic() + 30
         return look.sheet(points, folder / "look.png", enough=lambda: halt.is_set() or time.monotonic() > until)
     except Exception as exc:
         return [f"No look.png: {exc or type(exc).__name__}. The slice does not depend on it"]  # a picture is a convenience, never a reason to fail
@@ -774,7 +774,7 @@ def main(argv=None):
         if args.command == "slice":
             if not args.why.strip():
                 raise ValueError("Say what changed and why")
-            slice_run(project, config, args.why.strip())
+            mine = record(slice_run(project, config, args.why.strip()))
         if args.command == "note":
             latest = runs(project)[-1].name if runs(project) else None
             log(project, kind="result" if args.result else "note", text=args.text,
@@ -798,6 +798,8 @@ def main(argv=None):
     if args.command in ("slice", "status"):
         folder, stale, problems = status(project, config)
         failed = stale + problems
+        if args.command == "slice" and mine["state"] == "failed" and not failed:  # another slice came out well meanwhile, which says nothing about this one
+            failed = mine["problems"]
         if folder:
             print("\n".join(summary(record(folder), config)))
         if not failed:

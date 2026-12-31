@@ -100,46 +100,58 @@ def facing(points, axis, side, low, high):
             continue
         a, b = [y - x for x, y in zip(p, q)], [y - x for x, y in zip(p, r)]
         n = [a[k - 2] * b[k - 1] - a[k - 1] * b[k - 2] for k in range(3)]
-        if n[axis] * side > 0.01 * math.hypot(*n):  # less is a side wall, which only slides past
+        if n[axis] * side > 0.002 * math.hypot(*n):  # less is a side wall, which only slides past
             found.append(tuple((c[u], c[v], c[axis]) for c in (p, q, r)))
     return found
 
 
-def corners_meet(movers, standing, way, best):
+class Faces:
+    """The triangles that face one way, found by where they lie across the axis."""
+
+    def __init__(self, triangles, way):
+        self.way, self.cells = way, {}
+        self.low = [min((c[k] for t in triangles for c in t), default=0) for k in (0, 1)]
+        high = [max((c[k] for t in triangles for c in t), default=0) for k in (0, 1)]
+        many = max(4, min(96, math.isqrt(len(triangles))))
+        self.wide = [max(high[k] - self.low[k], 1e-6) / many for k in (0, 1)]
+        for p, q, r in triangles:
+            area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])
+            first = min(c[2] * way for c in (p, q, r))
+            (i0, j0), (i1, j1) = (self.cell(f(p[0], q[0], r[0]), f(p[1], q[1], r[1])) for f in (min, max))
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    self.cells.setdefault((i, j), []).append((first, p, q, r, area))
+        for near in self.cells.values():
+            near.sort(key=lambda t: t[0])
+
+    def cell(self, x, y):
+        return int((x - self.low[0]) // self.wide[0]), int((y - self.low[1]) // self.wide[1])
+
+    def over(self, x, y, until=math.inf):
+        """The heights of the faces over a place. Those that begin at `until` or further along the way are not looked at."""
+        for first, p, q, r, area in self.cells.get(self.cell(x, y), ()):
+            if first >= until:
+                break
+            s = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area
+            t = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area
+            if s >= 0 and t >= 0 and s + t <= 1:
+                yield p[2] + s * (q[2] - p[2]) + t * (r[2] - p[2])
+
+
+def corners_meet(movers, standing, best):
     """Rays leave room between them, and beside a slope that room is worth more play than there is. So the corners of one
     are held against the faces of the other: the first that is nearer than `best`, as (play, right, up, height), or None."""
-    if not movers or not standing:
-        return None
-    low = [min(c[k] for t in standing for c in t) for k in (0, 1)]
-    high = [max(c[k] for t in standing for c in t) for k in (0, 1)]
-    many = max(4, min(96, math.isqrt(len(standing))))
-    wide = [max(high[k] - low[k], 1e-6) / many for k in (0, 1)]
-    cells, found = {}, None
-    for p, q, r in standing:
-        area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])
-        first = min(c[2] * way for c in (p, q, r))
-        i0, i1 = (int((f(p[0], q[0], r[0]) - low[0]) / wide[0]) for f in (min, max))
-        j0, j1 = (int((f(p[1], q[1], r[1]) - low[1]) / wide[1]) for f in (min, max))
-        for i in range(i0, i1 + 1):
-            for j in range(j0, j1 + 1):
-                cells.setdefault((i, j), []).append((first, p, q, r, area))
-    for near in cells.values():
-        near.sort(key=lambda t: t[0])
+    found, way = None, standing.way
     for corners in movers:
         middle = [sum(c[k] for c in corners) / 3 for k in range(3)]
         for c in corners:
             far = math.dist(c, middle)
             x, y, h = (a + (b - a) * min(1, PULL / far) for a, b in zip(c, middle)) if far else c
-            for first, p, q, r, area in cells.get((int((x - low[0]) // wide[0]), int((y - low[1]) // wide[1])), ()):
-                if best is not None and first - h * way >= best:
-                    break
-                s = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area
-                t = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area
-                if s >= 0 and t >= 0 and s + t <= 1:
-                    gap = (p[2] + s * (q[2] - p[2]) + t * (r[2] - p[2]) - h) * way
-                    if gap >= -TOUCH and (best is None or gap < best):
-                        best = max(0.0, gap)
-                        found = best, x, y, h
+            for height in standing.over(x, y, math.inf if best is None else h * way + best):
+                gap = (height - h) * way
+                if gap >= -TOUCH and (best is None or gap < best):
+                    best = max(0.0, gap)
+                    found = best, x, y, h
     return found
 
 
@@ -156,22 +168,24 @@ def sharp_edges(points, low, high, u, v, axis):
         if long := math.hypot(*n):
             keys = stl.corner_keys(t)
             for p, q in ((0, 1), (1, 2), (2, 0)):
-                seen.setdefault((min(keys[p], keys[q]), max(keys[p], keys[q])), []).append([k / long for k in n])
+                p, q = (p, q) if keys[p] < keys[q] else (q, p)
+                seen.setdefault((keys[p], keys[q]), (t[p], t[q], []))[2].append([k / long for k in n])
     found = {1: [], -1: []}
-    for (p, q), sides in seen.items():
+    for p, q, sides in seen.values():
         if len(sides) != 2 or sum(map(operator.mul, *sides)) < 0.99:
             long = math.hypot(p[u] - q[u], p[v] - q[v])
             if long > 4 * PULL:  # else it stands along the axis
                 f = PULL / long
                 edge = tuple(tuple(x + (y - x) * f for x, y in zip(*((s[u], s[v], s[axis]) for s in ends))) for ends in ((p, q), (q, p)))
                 for side in (1, -1):
-                    if any(n[axis] * side > 0.01 for n in sides):
+                    if any(n[axis] * side > 0.002 for n in sides):
                         found[side].append(edge)
     return found
 
 
-def edges_meet(mine, other, way, best):
-    """Where an edge of the one crosses over an edge of the other, neither has a corner. As corners_meet."""
+def edges_meet(mine, other, way, best, ends, starts):
+    """Where an edge of the one crosses over an edge of the other, neither has a corner. As corners_meet. Edges also cross
+    where parts only rest or slide on each other, so right beside the crossing the one must end and the other begin."""
     if not mine or not other:
         return None
     low = [min(p[k] for e in other for p in e) for k in (0, 1)]
@@ -188,6 +202,14 @@ def edges_meet(mine, other, way, best):
                 ends.append(int((p[1] + f * (q[1] - p[1]) - low[1]) // wide[1]))
             for j in range(max(0, min(ends)), min(48, max(ends)) + 1):
                 yield i, j
+    def real(p, q, r, s, at, gap):
+        (a, b), (c, d) = ([(y - x) / math.hypot(e[0] - f[0], e[1] - f[1]) for x, y in zip(e[:2], f[:2])] for e, f in ((p, q), (r, s)))
+        for dx, dy in ((a + c, b + d), (a - c, b - d), (c - a, d - b), (-a - c, -b - d)):  # into each of the four corners the crossing makes
+            if long := math.hypot(dx, dy):
+                x, y = at[0] + dx / long * PULL, at[1] + dy / long * PULL
+                if any(abs(h - at[2]) < 1 and any(abs(g - at[2] - gap * way) < 1 and (g - h) * way > -1e-4 for g in starts.over(x, y)) for h in ends.over(x, y)):
+                    return True
+        return False
     table, found = {}, None
     for r, s in other:
         for cell in cells(r, s):
@@ -207,7 +229,7 @@ def edges_meet(mine, other, way, best):
                     if 0 <= f <= 1 and 0 <= g <= 1:
                         at = [x + f * (y - x) for x, y in zip(p, q)]
                         gap = (r[2] + g * (s[2] - r[2]) - at[2]) * way
-                        if gap >= -TOUCH and (best is None or gap < best):
+                        if gap >= -TOUCH and (best is None or gap < best) and real(p, q, r, s, at, gap):
                             best = max(0.0, gap)
                             found = best, *at
     return found
@@ -291,14 +313,15 @@ def together(a, b):
             told["free"][axis, way] = (least, place(*alike[len(alike) // 2])) if alike else None
             if low[0] < high[0] and low[1] < high[1]:
                 mine, other = facing(a, axis, way, low, high), facing(b, axis, -way, low, high)
-                for movers, standing, there in ((mine, other, way), (other, mine, -way)):
+                ends, starts = Faces(mine, -way), Faces(other, way)
+                for movers, standing in ((mine, starts), (other, ends)):
                     best = told["free"][axis, way]
-                    if met := corners_meet(movers, standing, there, best and best[0] - 0.005):
+                    if met := corners_meet(movers, standing, best and best[0] - 0.005):
                         at = [0.0] * 3
                         at[u], at[v], at[axis] = met[1:]
                         told["free"][axis, way] = met[0], at
                 best = told["free"][axis, way]
-                if met := edges_meet(edges[0][way], edges[1][-way], way, best and best[0] - 0.005):
+                if met := edges_meet(edges[0][way], edges[1][-way], way, best and best[0] - 0.005, ends, starts):
                     at = [0.0] * 3
                     at[u], at[v], at[axis] = met[1:]
                     told["free"][axis, way] = met[0], at
@@ -591,7 +614,7 @@ def answer_fits(args):
         print(f"  {name}: " + (("nothing else met" if told["deepest"] else "nothing met") if not found else f"{found[0]:.2f} mm, then near {spot(found[1])}"))
     if all(ways.values()):
         print("Held on all six sides. Right for a part that clicks in or is locked, and then something has to bend or turn on the way: see --from")
-    print(f"Rays up to {told['step']:.2f} mm apart: a touch narrower than {1.5 * told['step']:.2f} mm can be missed. These are the drawn shapes: "
+    print(f"Rays up to {told['step']:.2f} mm apart: a touch narrower than {1.5 * told['step']:.2f} mm can be missed, and less than {TOUCH} mm into each other counts as touching. These are the drawn shapes: "
           "how much larger or smaller they print, is not in here. Compare the play with what `search` says for this kind of joint.")
     if args.way:
         come = three(args.way, "--from")
@@ -599,14 +622,20 @@ def answer_fits(args):
             raise ValueError("--from is one straight way along X, Y or Z, such as --from=0,60,0. For a bent way run fits once for each straight piece")
         axis = next(i for i in range(3) if come[i])
         said = way_in(a, b, axis, come[axis])
-        print(f"Coming straight from {'+' if come[axis] > 0 else '-'}{'XYZ'[axis]}, {abs(come[axis]):g} mm away: " + ("nothing in the way" if not said else "it runs through the other part"))
-        for start, end, worst in said[:6]:
+        print(f"Coming straight from {'+' if come[axis] > 0 else '-'}{'XYZ'[axis]}, {abs(come[axis]):g} mm away: " + ("nothing in the way that rays along it see" if not said else "it runs through the other part"))
+        for i, (start, end, worst) in enumerate(said):
             tried = []
-            for still in {worst, start + (end - start) / 3, end + (start - end) / 3}:  # where most rays hit need not be where it is deepest
+            for still in {worst, start + (end - start) / 3, end + (start - end) / 3} if i < 6 else ():  # where most rays hit need not be where it is deepest
                 moved = [tuple(p + (still * math.copysign(1, come[axis]) if k == axis else 0) for k, p in enumerate(point)) for point in a]
                 tried.append(together(moved, b)["deepest"])
             deep = max(filter(None, tried), default=None, key=lambda d: d[0])
             print(f"  from {start:.2f} to {end:.2f} mm before its place" + (f": about {deep[0]:.2f} mm deep along {'XYZ'[deep[2]]}, near {spot(deep[1])}" if deep else ""))
+        # Rays along the way hardly see a rail that is a little too tight, so some places in between are looked at from all sides.
+        for still in (abs(come[axis]) * k / 6 for k in range(1, 6)):
+            if not any(end <= still <= start for start, end, _ in said):
+                moved = [tuple(p + (still * math.copysign(1, come[axis]) if k == axis else 0) for k, p in enumerate(point)) for point in a]
+                if deep := together(moved, b)["deepest"]:
+                    print(f"  at {still:.2f} mm before its place it is too tight: {deep[0]:.2f} mm deep along {'XYZ'[deep[2]]}, near {spot(deep[1])}")
         if said:
             print("Fine only where something is meant to bend that far, such as a hook: then that depth is the --overlap for clip")
     if args.near is not None:
