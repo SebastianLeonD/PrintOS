@@ -3,7 +3,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 
 ## Folder map
 - `AGENTS.md`: the only instruction file. `CLAUDE.md` and `GEMINI.md` point to it. `.claude/skills` and `.agents/skills` are links to `skills/`.
-- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models and splits them into bodies. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
+- `core/__main__.py`: commands, records, `PROJECT.md`. `core/slicer.py`: presets and Bambu Studio. `core/check.py`: reads the sliced file. `core/stl.py`: turns models and splits them into bodies. `core/strength.py`: judges layers from a text-to-cad solution. `core/heat.py`: a temperature range from hand formulas. `core/clip.py`: a snap hook's stretch and force, likewise. `core/look.py`: the four pictures, two parts together (`fits`), sizes off any mesh (`measure`). `core/motion.py`: finds hits and small gaps in a movement; half of it runs inside text-to-cad.
 - `app/`: the app, `python3 -m app`. `parts.py` reads the records for the page, `chat.py` runs `claude` and decides what needs a yes, `__main__.py` is the server, `sizes.py` changes numbers in a design and goes back to a version, `lines.py` reads the printed lines, `shows.py` gives the movement and the weak spots, `pictures.py` keeps photos, `page/` the page (`view.js` is the 3D view, `print.js`, `moves.js`, `sizes.js` and `chat.js` belong to the files above), `window/PrintOS.swift` the Mac window, built by `tools/window.sh FOLDER`.
 - `phone/`: the same page in Expo Go, started by `tools/phone.sh`. It holds no logic of its own.
 - `DESIGN.md`: why the app looks as it does.
@@ -15,7 +15,7 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 ## A project (kept outside this repository)
 - `project.json`: request, build command, models, settings, rotation. `inputs/`: design source.
 - `sizes` in `project.json`: what the owner asked for. `measure` compares it with the exported model before slicing, so a design script cannot vouch for itself. `ready` wants at least one on a printed model. A size may name an STL that is not printed, for a part that is hard to reach in the printed layout.
-- `runs/run-0001/`: `source/` as it was, `run.json`, `slice.3mf`, `preview.png`, logs. The highest number is the current one.
+- `runs/run-0001/`: `source/` as it was, `run.json`, `slice.3mf`, `preview.png` (as it lies on the plate), `look.png` (above, below, cut open twice), logs. The highest number is the current one.
 - `log.json`: notes, results, handovers, overrides. `replaced/`: files that `ready` replaced. `PROJECT.md`: generated from all of these.
 
 ## Why it is like this
@@ -24,6 +24,10 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **`search` reads the text, the map only adds links.** Graphify matches headings, not text, and asked directly it answered "why does my print warp" with printer code. So `search` ranks the sections and the map names the linked notes.
 - **The list of changed settings is written into the finished file.** Bambu Studio's window ignores any changed setting that the list does not name.
 - **Heat is a hand calculation.** CalculiX landed inside its range on nine plates, and a simulation must guess the air film too.
+- **`fits` works on meshes, not on the CAD model,** so also for downloads and without text-to-cad. Rays along X, Y and Z are read as plastic and air: exact along the ray, blind between rays. Beside slopes that overstated the play by several ray distances, so corners are also held against faces and sharp edges against edges. Compared with exact arithmetic on 330 random cases it was then at most 0.02 mm off. A way in along an axis needs one set of rays for the whole way.
+- **`fits` and `motion` both stay.** `motion` turns things and compares with the STL, but calls every lid that rests on its ledge a hit. `fits` allows touching, and only goes straight.
+- **Numbers decide, pictures only warn.** Published comparisons and our own trial agree: exact sizes improve an AI's design most, a picture catches the gross fault, and an AI that judges its own picture lets faults pass. In the trial a hook drawn the wrong way round passed every number and was missed in the overview; it shows only close by (`--near`).
+- **Where a size comes from is written down** (`from`), because the failed prints came from sizes read off photos. It does not block: the owner may choose a best guess, but is told. Measuring from a photo by its corners was left out on purpose: the height of the thing above the paper is unknown, and the answer would look exact.
 - **Clips are a hand calculation.** CalculiX agreed within a third on rounded hooks, and PLA's own limits are known far less well than that.
 - **PrintOS turns the model itself.** Bambu's `--rotate-x` left part of a model below the plate and sliced only the rest.
 - **What is missing is found from the surface.** Every square millimetre or so of each model must have plastic within 0.5 to 1 mm; in one place up to 2 mm2 may be missing, or a strip under 0.5 mm wide, because tips and the edges of wedges always are. Faces that run inside another body of the model do not count: only infill belongs there.
@@ -58,6 +62,8 @@ A Python command line tool with no dependencies, plus Markdown that any AI agent
 - **The page has no library:** one scene, flat shading and picking by box is all it needs. WebGL 2.
 
 ## Known limits
+- `fits` compares drawn shapes: no bending, no friction, no print tolerance. It follows a straight way along one axis, not a turn. A touch narrower than 1.5 times the ray distance it prints can be missed. How deep a part runs in is tried at three places of each stretch.
+- `look.png` is left out above 200,000 triangles or after 30 seconds. The slice does not depend on it.
 - "Push on it" knows one steady push on PLA, on one closed piece. No dents, knocks, hours under weight, or parts touching each other. Checked against bars worked out by hand, not against a broken print. "Heat it" is the end state in still air, not how long it takes.
 - An STL has no unit: a 2 inch part exported in inches arrives as 2 mm. The part's sheet shows the measured size.
 - Changing a size by hand does not reach numbers inside dictionaries, scripts that are not UTF-8, or designs with links in them. Only this part's own chat is held off; work from elsewhere is noticed by comparing just before writing. Nothing clears `replaced/` out.

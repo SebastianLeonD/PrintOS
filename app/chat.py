@@ -18,6 +18,8 @@ from core import __main__ as printos
 
 PLAIN = {"search", "heat", "clip"}  # these only answer
 ON_A_PART = {"new", "status", "note", "slice", "orient", "strength", "motion"}
+LOOKS = {"look", "measure", "fits"}  # these read models, and draw into the part's view/
+PLACE = re.compile(r"(?:[XYZxyz]=)?-?[\d.]+(?:,-?[\d.]+)*")
 BUILDS = {"slice", "orient", "strength", "motion"}  # these run the design script
 # Nothing the shell would act on: no variables, chains, patterns or redirects, and no word that starts with = (zsh looks that one up).
 WORD = r"""(?!=)(?:[\w./:,+@%=-]|'[^']*'|"[^"$`\\!]*")+"""
@@ -118,6 +120,8 @@ def own_command(given):
     command, rest = words[5], words[6:]
     if command in PLAIN or command in ON_A_PART and rest == ["--help"]:
         return True
+    if command in LOOKS:
+        return rest == ["--help"] or models(rest)
     if command == "slice" and rest[:1] == ["--why"]:
         rest = rest[2:]
     elif command == "slice" and rest and rest[0].startswith("--why="):
@@ -134,7 +138,26 @@ def own_command(given):
     return tame(build) and all(SCRIPT.fullmatch(s) and (inputs / s).resolve().parent == inputs for s in scripts)
 
 
-DOES = {"new": ("Start a new part", "Makes an empty folder for it."), "slice": ("Build, slice and check it", "Takes a minute or more. Nothing is printed."),
+def models(words):
+    """Whether these are only models of the owner's parts, and places on them."""
+    files, words = 0, iter(words)
+    for word in words:
+        option, equals, value = word.partition("=")
+        if word.startswith("-"):
+            if option not in ("--cut", "--near", "--at", "--turn", "--move", "--from") or not PLACE.fullmatch(value if equals else next(words, "")):
+                return False
+            continue
+        path = Path(os.path.realpath(parts.ROOT / re.sub(r"#\d+$", "", word)))
+        where = inside(path)
+        if len(where) < 2 or any(w.startswith(".") for w in where) or path.suffix.lower() not in (".stl", ".3mf"):
+            return False
+        files += 1
+    return files > 0
+
+
+DOES = {"look": ("Look at the shape from four sides", "Changes nothing about the part."), "measure": ("Read sizes off a model", "Changes nothing."),
+        "fits": ("See whether two parts fit together", "Calculates only."),
+        "new": ("Start a new part", "Makes an empty folder for it."), "slice": ("Build, slice and check it", "Takes a minute or more. Nothing is printed."),
         "status": ("Look whether it is ready", "Changes nothing."), "orient": ("Try it in several poses", "Slices it a few times to compare. Nothing is printed."),
         "strength": ("Test how much it holds", "Calculates only."), "motion": ("Test the moving parts", "Calculates only."), "note": ("Write a note with this part", ""),
         "ready": ("Put it in the folder you print from", "An older file of that name is kept in replaced/. Nothing is printed."),

@@ -3,7 +3,6 @@ import math
 import operator
 import re
 import struct
-import time
 import zlib
 from array import array
 from pathlib import Path
@@ -337,7 +336,7 @@ def seen_from(points, turned, tilted):
     return [((x * ct + y * st) * ce + z * se, y * ct - x * st, z * ce - (x * ct + y * st) * se) for x, y, z in points]
 
 
-def draw(models, eye, window, cut=None, until=math.inf):
+def draw(models, eye, window, cut=None, enough=lambda: False):
     """One square picture. `cut` is (axis, height, side) in the models' own mm: what lies on that side is left out."""
     turned, tilted = eye
     (left, low), wide = window
@@ -355,7 +354,7 @@ def draw(models, eye, window, cut=None, until=math.inf):
         shades = {}
         for t, j, i, stop, h, rise, side in rows(views, 0, grid, backs=bool(cut)):
             if t not in shades:
-                if time.monotonic() > until:
+                if enough():
                     raise TimeoutError("drawing took too long")
                 a, b, c = points[t:t + 3]
                 p, q = [y - x for x, y in zip(a, b)], [y - x for x, y in zip(a, c)]
@@ -423,16 +422,16 @@ EYES = {0: (0, 0), 1: (-90, 0), 2: (-90, 90)}
 SIDE = {0: 1, 1: -1, 2: 1}
 
 
-def sheet(models, path, cuts=None, near=None, seconds=math.inf):
+def sheet(models, path, cuts=None, near=None, enough=lambda: False):
     """Four pictures: from above, from below and behind, and two cuts, close by if a place is given. Returns what each shows."""
-    until, cuts = time.monotonic() + seconds, cuts or list(enumerate(middle(models)))
+    cuts = cuts or list(enumerate(middle(models)))
     views = [((-60, 30), None, "from the front right, above"), ((120, -30), None, "from behind, below")]
     for axis, height in cuts[:2]:
         views.append((EYES[axis], (axis, height, SIDE[axis]), f"cut at {'XYZ'[axis]} {height:.1f}, seen from {('+X', '-Y', '+Z')[axis]}"))
     tiles, said = [], []
     for where, (eye, cut, words) in zip(("top left", "top right", "bottom left", "bottom right"), views):
         window = square(models, eye, near if cut else None)
-        tiles.append(draw(models, eye, window, cut, until))
+        tiles.append(draw(models, eye, window, cut, enough))
         said.append(f"{where}: {words}, {window[1]:.0f} mm wide")
     png(tiles, path)
     return said
@@ -451,6 +450,8 @@ def load(text):
         points = [p for model in add.read(path, path.name, places=True)[0] for p in model]
     else:
         points = stl.read(path)
+    if not all(stl.size(points)):
+        raise ValueError(f"{path.name} is flat, so there is nothing to look at")
     if chosen:
         found = largest_first(points)
         if not re.fullmatch(r"[1-9]\d*", number) or int(number) > len(found):
@@ -510,7 +511,7 @@ def keep(path, name):
     if home.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
         raise ValueError("Keep designs outside the PrintOS folder, which is public")
     home.mkdir(parents=True, exist_ok=True)
-    return home / name
+    return home / f"{name}.png"
 
 
 def spot(at):
@@ -528,7 +529,7 @@ def answer_look(args):
     if len(cuts) == 1:
         other = 1 if cuts[0][0] == 0 else 0
         cuts.append((other, middle(models)[other]))
-    path = keep(loaded[0][0], "look " + " ".join(p.stem for p, _ in loaded)[:60] + ".png")
+    path = keep(loaded[0][0], "look " + " ".join(p.stem for p, _ in loaded)[:60])
     print("\n".join(sheet(models, path, cuts, args.near and three(args.near, "--near"))))
     print(f"Cut plastic is in a strong colour{', each model in its own' if len(models) > 1 else ''}. Open {path}")
 
@@ -611,7 +612,7 @@ def answer_fits(args):
     if args.near is not None:
         at = three(args.near, "--near")
     if at:
-        picture = keep(path, f"fits {path.stem} {other.stem}.png"[:80])
+        picture = keep(path, f"fits {path.stem} {other.stem}"[:60])
         print("\n".join(sheet([a, b], picture, list(enumerate(at[:2])), at)))
         print(f"{one} is white, cut orange. {two} is blue{", red is both at once" if told["deepest"] else ""}. Open {picture}")
     if told["deepest"]:

@@ -83,6 +83,16 @@ class Designing(Folder):
                         f'cd "{parts.ROOT}" && python3 -c x status {one}', f'cd "{parts.ROOT}" ; python3 -m core status {one}'):
             self.assertFalse(self.bash(command), command)
 
+    def test_looking_at_the_owners_models_needs_no_yes(self):
+        a, b = f"{self.one}/runs/run-0001/source/a.stl", f"{self.one}/runs/run-0001/source/b.3mf"
+        for rest in (f"look '{a}'", f"look '{a}' '{b}' --cut Y=12.5 --near=0,-5,3", f"measure '{a}#2' --at=0,0,3 --at 1,2,3", f"fits '{a}' '{b}' --turn=180,0,0 --move=0,71.8,38 --from=0,0,50", "fits --help"):
+            self.assertTrue(self.core(rest), rest)
+            self.assertNotIn("If you do not know", rest if "--help" in rest else chat.plainly("Bash", dict(command=f'cd "{parts.ROOT}" && python3 -m core {rest}'))[1])
+        (self.one / "inputs/out.stl").symlink_to("/tmp/out.stl")
+        for rest in ("look", "look --cut Y=1", "look /etc/passwd", "measure /tmp/a.stl", f"measure '{self.one}/project.json'", f"measure '{self.one}/../../a.stl'", f"look '{self.one.parent}/a.stl'",
+                     f"look '{a}' --out=/tmp/x", f"look '{a}' --cut /tmp/x.stl", f"look '{a}' --near", f"fits '{a}' /tmp/b.stl", f"measure '{self.one}/.hidden/a.stl'", f"look '{self.one}/inputs/out.stl'"):
+            self.assertFalse(self.core(rest), rest)
+
     def test_a_build_command_that_does_more_than_run_the_script_asks(self):
         for build, good in ((["cad", "run", "make.py"], True), (["python3", "make.py"], True), ([], True), (["brew", "install", "x"], False), (["cad", "run", "--with", "x", "make.py"], False),
                             (["sh", "-c", "x"], False), (["python3", "-c", "x"], False), (["python3", "../make.py"], False), (["uv", "run", "make.py"], False), (["python3"], False), (["python3", "-cx.py"], False), (["cad", "run", "-wx.py"], False)):

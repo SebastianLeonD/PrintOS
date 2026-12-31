@@ -4,6 +4,7 @@ import io
 import math
 import random
 import struct
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -330,6 +331,10 @@ class Commands(Workbench):
         scale = (look.TILE / 43.2) ** 2
         self.assertAlmostEqual(cut.count(look.CUT[0]) / scale, 40 * 20 - 30 * 10, delta=15)  # what the knife touches
         self.assertNotIn(look.CUT[0], [px for row in seen[:look.TILE] for px in row])  # nothing is open from outside
+        near = self.say("look", hollow, "--near=20,10,10")
+        self.assertEqual((near.count("24 mm wide"), near.count("top left: from the front right, above, 24")), (2, 0))
+        above, below = ({px[0] for px in seen[row][150:330] if px[0] != look.INK[0]} for row in (150, 0))  # a lit top, one shade for one side
+        self.assertEqual(max(above), round(look.COLOURS[0][0] * (0.62 + 0.38 * 0.79)))
         self.assertIn("misses", self.say("look", hollow, "--cut", "Y=30", ok=False))
         self.assertIn("--cut needs", self.say("look", hollow, "--cut", "30", ok=False))
         self.assertIn("two cuts", self.say("look", hollow, *["--cut", "X=1"] * 3, ok=False))
@@ -365,9 +370,43 @@ class Commands(Workbench):
         self.assertIn("No look.png: no. The slice", said)
         self.assertIn("preview.png", said)
         self.run_("ready", self.target)
-        with mock.patch.object(look.time, "monotonic", side_effect=iter(range(0, 10**9, 20)).__next__):
+        with mock.patch.object(printos.time, "monotonic", side_effect=iter(range(0, 10**9, 20)).__next__):
             self.assertIn("No look.png: drawing took too long", self.run_("slice", "--why", "x"))
         self.run_("ready", self.target)
+
+    def test_a_slicer_that_fails_waits_for_no_picture(self):
+        began = []
+
+        def forever(models, path, enough):
+            began.append(time.monotonic())
+            while not enough():
+                time.sleep(0.01)
+            raise TimeoutError
+
+        def fails(*_):
+            time.sleep(0.2)
+            raise ValueError("the slicer broke")
+        with mock.patch.object(look, "sheet", side_effect=forever), mock.patch.object(printos.slicer, "run", side_effect=fails):
+            self.assertIn("the slicer broke", self.run_("slice", "--why", "x", ok=False))
+        self.assertLess(time.monotonic() - began[0], 10)
+
+    def test_saying_where_a_size_comes_from_needs_no_new_slice(self):
+        size = dict(what="length", mm=10, along="X")
+        self.config(sizes=[size])
+        self.run_("slice", "--why", "x")
+        self.config(sizes=[size | {"from": "photo"}])
+        self.assertIn("NOT MEASURED, read off a photo: length (10 mm)", self.run_("status"))
+        self.config(sizes=[size | {"from": "owner"}])
+        self.assertNotIn("NOT MEASURED", self.run_("ready", self.target))
+        self.config(sizes=[size | {"from": "owner", "mm": 10.05}])
+        self.run_("status", ok=False)
+
+    def test_awkward_files(self):
+        long = self.put("x" * 200 + ".stl", box((0, 9), (0, 9), (0, 9)))
+        self.assertIn(".png", self.say("look", long))
+        self.assertIn(".png", self.say("fits", long, long, ok=False))
+        self.assertTrue(all(f.suffix == ".png" for f in (self.p / "view").iterdir()))
+        self.assertIn("is flat", self.say("look", self.put("dot.stl", [(1, 1, 1)] * 3), ok=False))
 
     def test_sizes_nobody_measured_are_told(self):
         size = dict(what="neck", mm=10, along="X")

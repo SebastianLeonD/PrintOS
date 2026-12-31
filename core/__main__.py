@@ -10,6 +10,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -117,6 +119,8 @@ def snapshot(project, config):
     files = {str(f.relative_to(inputs)): digest(f) for f in sorted(inputs.rglob("*"))
              if f.is_file() and not junk(f.relative_to(inputs))}
     choices = {k: v for k, v in config.items() if k != "request"}
+    if "sizes" in choices:  # where a size comes from says nothing about the print, and is often known only later
+        choices["sizes"] = [{k: v for k, v in size.items() if k != "from"} for size in choices["sizes"]]
     presets, _ = slicer.configure(profile(config), config["settings"])
     return {"files": files, "choices": choices, "profile": profile(config),
             "presets": hashlib.sha256(json.dumps(presets, sort_keys=True).encode()).hexdigest()}
@@ -281,9 +285,13 @@ def slice_run(project, config, why):
         run["pieces"] = {m.name: len(stl.bodies(stl.read(m))) for m in models}
         placed, run["sizes"] = place(models, folder, config["rotate"])
         with ThreadPoolExecutor(1) as beside:  # drawn while Bambu Studio works, so it costs next to no time
-            pictures = beside.submit(save_look, folder, models)
-            plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
-            run["look"] = pictures.result()
+            halt = threading.Event()
+            pictures = beside.submit(save_look, folder, models, halt)
+            try:
+                plate = slicer.run(folder, placed, presets, want["different_settings_to_system"])
+                run["look"] = pictures.result()
+            finally:
+                halt.set()  # a slicer that failed waits for no picture
         for path in placed:
             path.unlink()
         run["problems"], run["facts"] = check(plate, want, len(placed))
@@ -298,13 +306,14 @@ def slice_run(project, config, why):
     return folder
 
 
-def save_look(folder, models):
+def save_look(folder, models, halt):
     """Four pictures of the models as drawn: above, below, and cut open twice."""
     try:
         points = [stl.read(m) for m in models]
         if sum(map(len, points)) > 3 * 200_000:
             return ["No look.png: too many triangles to draw each time. Use look if you need it"]
-        return look.sheet(points, folder / "look.png", seconds=30)
+        until = time.monotonic() + 30
+        return look.sheet(points, folder / "look.png", enough=lambda: halt.is_set() or time.monotonic() > until)
     except Exception as exc:
         return [f"No look.png: {exc or type(exc).__name__}. The slice does not depend on it"]  # a picture is a convenience, never a reason to fail
 
@@ -349,10 +358,11 @@ def unsure(sizes):
     return lines
 
 
-def summary(run):
-    facts, choices = run.get("facts"), run.get("inputs", {}).get("choices", {})
+def summary(run, config):
+    facts, told = run.get("facts"), unsure(config.get("sizes", []))
     if not facts:
-        return unsure(choices.get("sizes", []))
+        return told
+    choices = run["inputs"]["choices"]
     used = run["inputs"]["profile"]
     lines = [f"{facts['minutes']} min, {facts['grams']} g, of which {facts['support_grams']} g is support",
              f"Longest line sticking out over nothing {facts['loose_mm']} mm, longest bridge {facts['bridge_mm']} mm, "
@@ -363,7 +373,7 @@ def summary(run):
     lines += [f"{name}: {n} separate bod{'y' if n == 1 else 'ies'} in the model" for name, n in run.get("pieces", {}).items()]
     lines += [f"Bambu Studio warns: {w}" for w in facts.get("warnings", [])]
     lines += run.get("measured") or ["No sizes under sizes in project.json, so nothing compared the model with the request"]
-    lines += unsure(choices.get("sizes", []))
+    lines += told
     if not choices["build"]:
         lines.append("Models used as given, not rebuilt from a design script")
     return lines
@@ -381,7 +391,7 @@ def report(project, config):
         out += [f"- {p}" for p in stale + problems]
         if (folder / "preview.png").is_file():
             out += ["", f"![Preview](runs/{folder.name}/preview.png)", ""]
-        out += [f"- {line}" for line in summary(run)] + [""]
+        out += [f"- {line}" for line in summary(run, config)] + [""]
     printed, answered = handed_over(project)
     if not answered:
         out += [f"**Not known yet:** how {printed} printed.", ""]
@@ -445,7 +455,7 @@ def ready(project, config, target, reason):
         copy.unlink(missing_ok=True)
     log(project, kind="ready", run=folder.name, text=target.name, path=str(target))
     print(f"Copied to {target}. Nothing was sent to the printer.")
-    print("\n".join(summary(record(folder))))
+    print("\n".join(summary(record(folder), config)))
     done = {event["kind"] for event in history(project) if event.get("run") == folder.name}
     if any(size.get("from") in ("photo", "guess") for size in config.get("sizes", [])):
         print("Before the owner prints: name the sizes that are NOT MEASURED and ask for a ruler or caliper on the one that decides the fit. "
@@ -789,7 +799,7 @@ def main(argv=None):
         folder, stale, problems = status(project, config)
         failed = stale + problems
         if folder:
-            print("\n".join(summary(record(folder))))
+            print("\n".join(summary(record(folder), config)))
         if not failed:
             seen = "look.png" if (folder / "look.png").is_file() else "preview.png"
             print(f"Checks passed for {folder.name}. Now open {folder / seen}: checks cannot tell whether it is the object the owner wanted.")

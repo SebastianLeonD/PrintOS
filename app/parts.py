@@ -124,7 +124,7 @@ def told(project):
         run=folder.name if folder else None, date=run.get("date"), file=file.name if file else None,
         result=(counts or [None])[-1], older=(results or [None])[-1],
         sizes=[dict(what=m[1], asked=float(m[2]), got=float(m[3]), more=m[4].strip(". ,")) for m in sizes if m],
-        unsure=[dict(what=s["what"], mm=s["mm"], how=printos.SOURCES[s["from"]]) for s in choices.get("sizes", []) if s.get("from") in ("photo", "guess")],
+        unsure=[dict(what=s["what"], mm=s["mm"], how=printos.SOURCES[s["from"]]) for s in config.get("sizes", []) if s.get("from") in ("photo", "guess")],
         other=[line for line, m in zip(run.get("measured") or [], sizes) if not m],
         tests={kind: next((e["text"] for e in reversed(events) if e["kind"] == kind and folder and e.get("run") == folder.name), None)
                for kind in ("strength", "motion")},

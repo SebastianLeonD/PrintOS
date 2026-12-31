@@ -5,6 +5,8 @@ Projects, rebuild, slicing, checks, pose comparison, handover, records and searc
 
 The app (`python3 -m app`, or the Mac window from `tools/window.sh`) shows every part on the plate and has a chat that works on them. Tried with a real part from sentence to slice on 2026-12-29. Since 2026-12-29 it also shows the real print lines, earlier versions and what changed, joints moving, weak spots in colour, and lets the owner change sizes, go back to a version and send photos. After an update of the app: quit and open it again. `tools/window.sh` must be run again for the picture button in the Mac window. Since the same day: "Push on it" and "Heat it" (tap what holds it, tap where, drag the weight), "Point at it" (what it is, distances, tell Claude about that place), "Look inside", and on an iPhone "See it on your desk", what takes the time in the "Print" fold, and an STL or 3MF dropped on the page becomes a part. The phone version (`phone/`) is served to Expo Go by `tools/phone.sh`; not yet seen on a real phone. After `tools/window.sh` macOS asks for the Documents folder again, because each build is signed anew. With the screen locked macOS cancels that question by itself, which counts as a no: `tccutil reset SystemPolicyDocumentsFolder local.printos.window` lets it ask again. `python3 -m app` from a terminal works meanwhile.
 
+Since 2026-12-31 an AI has eyes for more than one part: every slice draws `look.png`, `fits` puts two parts together (play each way, the way in, a picture cut open at the tightest place), `measure` reads any mesh, and each size says where it comes from. Tried by a fresh AI on a battery tray with a sliding lid, on a copy.
+
 ## Never without the owner's yes
 Start a print, install software, publish private designs, copy in code whose license does not fit MIT.
 
@@ -23,6 +25,7 @@ Start a print, install software, publish private designs, copy in code whose lic
 On a real iPhone: whether Bambu Handy shows up under "Open in an app". Bambu's estimate counts time-lapse steps even when none is recorded: compare one real print to confirm. No thread or gear from `bd_warehouse` has been printed. The owner using the app for a week. Photos and "See it on your desk" on a real iPhone, and a real Claude chat with photos. A person editing in Studio's window (its engine is tested). Reading status from a real printer, other printers, Linux and Windows, more than one plate or filament.
 
 ## Next, in order
+0. `motion` stops being useful where parts are meant to rest on each other: it reports one long hit and hides the rest. It needs a way to name contacts that are meant. The first try at a box lost 9 of 20 minutes there.
 1. The printer is measured: gaps in `knowledge/fits.md`, hinges and clips in `knowledge/joints.md`. The layer strength test is ready but only worth printing before a part that carries weight; its answers go in `core/strength.py`.
 2. More ready-made joints in `skills/fit/printed_joints.py`: it has two hinges and two clips. Next would be a screw mount, once one has been printed and works. All were printed lying flat; none stands upright.
 3. Lighter shapes: tried and parked on the local branch `lighten`. It works, but at normal infill a thinner plate does nearly as well and prints faster. Take it up for long parts printed solid.

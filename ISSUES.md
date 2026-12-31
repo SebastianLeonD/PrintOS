@@ -1,6 +1,16 @@
 # Issues log
 <!-- Newest first. Newest 15 here, older ones in ISSUES-archive.md. -->
 
+## 2026-12-31 — `fits` gave more play than there is, before anyone used it
+- **Symptom:** a block beside a slope got 0.57 mm of play where 0.20 was left. Meshes that were inside out, or open at both ends, counted as air without a word. Things in a 3MF could not be read at all.
+- **Root cause:** rays are blind between each other, and a slope turns that into play. Skin that goes below nothing was not treated as a fault. My own tests used blocks and one slope that happened to suit the rays.
+- **Fix:** corners against faces, sharp edges against edges, and refusal of inside-out models. Found by Astra and by a blind tester, separately; the last part, edges that cross, by comparing random shapes with exact arithmetic, which is now a test.
+
+## 2026-12-31 — Failed prints came from sizes read off photos
+- **Symptom:** a cap up to 1 mm too wide, a pedal 8% too small, a holder made lower than the one in the photo without saying so.
+- **Root cause:** the records did not show which sizes were guesses, and the question for a ruler came after the design, or never.
+- **Fix:** `from` on each size, told at slice, handover and in the app; the design skill starts with the sizes that decide the fit and what differs from the thing shown.
+
 ## 2026-12-29 — "Open in Bambu Studio" seemed to do nothing
 - **Symptom:** the owner pressed it and saw nothing, and pressed again. Twelve copies were running, on the other Mac.
 - **Root cause:** the owner sat at the second Mac, whose window only shows the first Mac's page; the file opened on the first. Also `open -a` starts Bambu Studio empty and hands the file over afterwards, which starts one more copy for each press. The first fix saw only that second fault, because nobody asked which Mac the owner was at.
@@ -58,13 +68,3 @@
 - **Symptom:** `python3 -m core cad model export ID part.stl`, run from here as the skills say, writes the part here. `ready` would copy one here too.
 - **Root cause:** `cad` writes bare names into the current folder, and PrintOS must be run from its own.
 - **Fix:** `cad` always runs outside PrintOS: beside the design, else in `~/.printos/drawings`. Paths into PrintOS are refused. The first try, a list of file endings, missed folders, `.urdf` and commands that also name a file elsewhere. Plain `cad` is not covered.
-
-## 2026-12-29 — Ordinary models were blocked, and steep ones were not
-- **Symptom:** a post sunk into a base was "499 mm2 missing from the print". A flare at 78 degrees passed with "0 mm sticking out over nothing".
-- **Root cause:** the new check for missing plastic also looked at faces buried inside another body. And any line within 1.3 mm of plastic below counted as held, which at 0.2 mm layers allows 81 degrees.
-- **Fix:** buried faces are skipped, and the outward steps of a leaning wall are added up over the layers. Tried on 30 real slices. Found by a reviewer that had not written it.
-
-## 2026-12-29 — Two commands at the same moment could lose or mix records
-- **Symptom:** of two notes written together one was lost, every time. Two handovers to one name, or two strength tests, could use each other's files.
-- **Root cause:** read, change, write without a lock, and fixed names for temporary files.
-- **Fix:** a lock around the log, and a temporary name for each command. Found separately by two reviewers.

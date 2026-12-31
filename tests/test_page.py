@@ -21,8 +21,8 @@ CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 @unittest.skipUnless(CHROME.exists(), "needs Chrome")
 class Opened(test_app.Served):
 
-    def dom(self, key):
-        """The page as it stands after two seconds: Chrome writes it out once a slow picture has come."""
+    def dom(self, key, then=""):
+        """The page as it stands after two seconds: Chrome writes it out once a slow picture has come. `then` is done on it first."""
         served = self.server.RequestHandlerClass
 
         class Slow(served):
@@ -35,6 +35,7 @@ class Opened(test_app.Served):
             page = Path(d) / "page"
             shutil.copytree(server.PAGE, page)
             page.joinpath("index.html").write_text((page / "index.html").read_text() + '<img src="/slow" alt="">')
+            page.joinpath("app.js").write_text((page / "app.js").read_text() + f"\nsetTimeout(() => {{ {then} }}, 800);")
             with mock.patch.object(server, "PAGE", page):
                 return subprocess.run([CHROME, "--headless=new", f"--user-data-dir={d}/chrome", "--no-first-run", "--dump-dom",
                                        f"http://127.0.0.1:{self.server.server_port}/#{key}"], capture_output=True, text=True, timeout=60).stdout
@@ -53,6 +54,20 @@ class Opened(test_app.Served):
         self.assertIn("2 parts need you", page)
         self.assertIn("Add a file", page)
         self.assertNotIn('role="alert"', page)
+
+    def test_sizes_nobody_measured_stand_with_the_part(self):
+        sizes = [dict(what="slot <b>wide</b>", mm=70, along="X", **{"from": "photo"}), dict(what="wall", mm=2, along="Y", **{"from": "choice"})]
+        printos.save(self.one / "project.json", printos.read(self.one / "project.json") | dict(sizes=sizes))
+        # A part that was never sliced has nothing to print, so it is sliced as far as a wrong size.
+        folder = self.one / "runs/run-0001"
+        folder.mkdir(parents=True)
+        printos.save(folder / "run.json", dict(date="2026-12-31 01:00", why="x", state="failed", problems=["wrong"], inputs=dict(choices=printos.read(self.one / "project.json"))))
+        page = self.dom(self.app.key, "document.querySelector('.tag').click(); setTimeout(() => { const box = document.querySelector('#say textarea'); box.value = 'half a thought'; "
+                        "[...document.querySelectorAll('button')].find((b) => b.textContent === 'I measured it').click(); box.setAttribute('data-now', box.value); }, 300);")
+        self.assertIn("Nobody measured: slot &lt;b&gt;wide&lt;/b&gt; (70 mm, read off a photo). If it has to fit", page)
+        self.assertNotIn("wall (2", page)
+        now = re.search(r'data-now="([^"]*)"', page)[1].replace("&lt;", "<").replace("&gt;", ">").replace("&#10;", "\n")
+        self.assertEqual(now, "I measured slot <b>wide</b>:\nhalf a thought")
 
     def test_the_talk_folds_its_steps_and_shows_its_pictures(self):
         jpg = base64.b64decode("/9j/4AAQ")
