@@ -1,5 +1,6 @@
 """Look at models and put two of them together: straight rays through the triangles, read as plastic and air."""
 import math
+import operator
 import re
 import struct
 import time
@@ -15,6 +16,7 @@ TOUCH = 0.01  # mm. Less than this into each other is how round sides are cut in
 TILE = 480  # pixels
 WAYS = [(axis, way) for axis in range(3) for way in (1, -1)]
 COLOURS = [(236, 236, 230), (120, 178, 214), (178, 206, 128), (214, 170, 206)]
+BOTH = (214, 30, 60)  # cut plastic that belongs to two models at once
 CUT = [(232, 126, 48), (28, 92, 148), (86, 122, 30), (140, 60, 130)]
 PULL = 0.002  # mm. Corners are taken this much inside their own face, so that sides that slide along each other are no obstacle
 PAPER, INK = (255, 255, 255), (52, 60, 58)
@@ -142,6 +144,114 @@ def corners_meet(movers, standing, way, best):
     return found
 
 
+def sharp_edges(points, low, high, u, v, axis):
+    """The edges where two sides meet at more than 8 degrees, taken a little short at both ends. On rounder shapes the corners say enough.
+    Returns those that can be met from above, and those from below: with a side that faces up the axis, or down it."""
+    seen = {}
+    for i in range(0, len(points), 3):
+        t = points[i:i + 3]
+        if max(p[u] for p in t) < low[0] or min(p[u] for p in t) > high[0] or max(p[v] for p in t) < low[1] or min(p[v] for p in t) > high[1]:
+            continue
+        a, b = [y - x for x, y in zip(t[0], t[1])], [y - x for x, y in zip(t[0], t[2])]
+        n = [a[k - 2] * b[k - 1] - a[k - 1] * b[k - 2] for k in range(3)]
+        if long := math.hypot(*n):
+            keys = stl.corner_keys(t)
+            for p, q in ((0, 1), (1, 2), (2, 0)):
+                seen.setdefault((min(keys[p], keys[q]), max(keys[p], keys[q])), []).append([k / long for k in n])
+    found = {1: [], -1: []}
+    for (p, q), sides in seen.items():
+        if len(sides) != 2 or sum(map(operator.mul, *sides)) < 0.99:
+            long = math.hypot(p[u] - q[u], p[v] - q[v])
+            if long > 4 * PULL:  # else it stands along the axis
+                f = PULL / long
+                edge = tuple(tuple(x + (y - x) * f for x, y in zip(*((s[u], s[v], s[axis]) for s in ends))) for ends in ((p, q), (q, p)))
+                for side in (1, -1):
+                    if any(n[axis] * side > 0.01 for n in sides):
+                        found[side].append(edge)
+    return found
+
+
+def edges_meet(mine, other, way, best):
+    """Where an edge of the one crosses over an edge of the other, neither has a corner. As corners_meet."""
+    if not mine or not other:
+        return None
+    low = [min(p[k] for e in other for p in e) for k in (0, 1)]
+    wide = [max(max(p[k] for e in other for p in e) - low[k], 1e-6) / 48 for k in (0, 1)]
+
+    def cells(p, q):
+        """The cells an edge runs through, column by column."""
+        if p[0] > q[0]:
+            p, q = q, p
+        for i in range(max(0, int((p[0] - low[0]) // wide[0])), min(48, int((q[0] - low[0]) // wide[0])) + 1):
+            ends = []
+            for x in (low[0] + i * wide[0], low[0] + (i + 1) * wide[0]):
+                f = min(1, max(0, (x - p[0]) / (q[0] - p[0]))) if q[0] > p[0] else len(ends)
+                ends.append(int((p[1] + f * (q[1] - p[1]) - low[1]) // wide[1]))
+            for j in range(max(0, min(ends)), min(48, max(ends)) + 1):
+                yield i, j
+    table, found = {}, None
+    for r, s in other:
+        for cell in cells(r, s):
+            table.setdefault(cell, []).append((min(r[2] * way, s[2] * way), r, s))
+    for near in table.values():
+        near.sort(key=lambda e: e[0])
+    for p, q in mine:
+        most = max(p[2] * way, q[2] * way)
+        for cell in cells(p, q):
+            for first, r, s in table.get(cell, ()):
+                if best is not None and first - most >= best:
+                    break
+                d = (q[0] - p[0]) * (s[1] - r[1]) - (q[1] - p[1]) * (s[0] - r[0])
+                if d:
+                    f = ((r[0] - p[0]) * (s[1] - r[1]) - (r[1] - p[1]) * (s[0] - r[0])) / d
+                    g = ((r[0] - p[0]) * (q[1] - p[1]) - (r[1] - p[1]) * (q[0] - p[0])) / d
+                    if 0 <= f <= 1 and 0 <= g <= 1:
+                        at = [x + f * (y - x) for x, y in zip(p, q)]
+                        gap = (r[2] + g * (s[2] - r[2]) - at[2]) * way
+                        if gap >= -TOUCH and (best is None or gap < best):
+                            best = max(0.0, gap)
+                            found = best, *at
+    return found
+
+
+def way_in(a, b, axis, far):
+    """The first model comes straight along an axis, from `far` mm away to its place. Returns the stretches of that way on which
+    it runs through the second, as (from, to, where most of it does), in mm still to go."""
+    u, v = (axis + 1) % 3, (axis + 2) % 3
+    (alow, ahigh), (blow, bhigh) = box(a), box(b)
+    low, high = [max(alow[k], blow[k]) for k in (u, v)], [min(ahigh[k], bhigh[k]) for k in (u, v)]
+    if low[0] >= high[0] or low[1] >= high[1]:
+        return []
+    grid, hits = grid_over(low, high), []
+    (mine, bad), (other, worse) = plastic(a, axis, grid), plastic(b, axis, grid)
+    if bad + worse > (len(mine) + len(other)) / 1000:
+        raise ValueError("A model is not closed or is inside out, so its way in can't be followed")
+    for ray in mine.keys() & other.keys():
+        for a0, a1 in mine[ray]:
+            for b0, b1 in other[ray]:
+                start, end = sorted((x if far > 0 else -x) for x in (b0 - a1, b1 - a0))
+                start, end = max(0, start + TOUCH), min(abs(far), end - TOUCH)
+                if start < end:
+                    hits.append((start, end))
+    hits.sort()
+    stretches = []
+    for start, end in hits:
+        if stretches and start <= stretches[-1][1] + TOUCH:
+            stretches[-1][1] = max(stretches[-1][1], end)
+            stretches[-1][2].append((start, end))
+        else:
+            stretches.append([start, end, [(start, end)]])
+    told = []
+    for start, end, parts in stretches:
+        count, now, most, worst = sorted([(s, 1) for s, _ in parts] + [(e, -1) for _, e in parts]), 0, 0, start
+        for i, (at, step) in enumerate(count):
+            now += step
+            if now > most:
+                most, worst = now, (at + count[i + 1][0]) / 2
+        told.append((end, start, worst))
+    return told[::-1]
+
+
 def together(a, b):
     """How two models sit: what they share, and for each of six ways how far the first can go before it touches."""
     (alow, ahigh), (blow, bhigh) = box(a), box(b)
@@ -175,6 +285,7 @@ def together(a, b):
                             nearest[way].append((max(0.0, gap), ray, face))
             if deepest and (not told["deepest"] or deepest[0] < told["deepest"][0]):  # the shortest way through is how deep it is
                 told["deepest"], told["shared"] = (*deepest, axis), shared * grid[2] ** 2  # and there most rays go through
+        edges = [sharp_edges(m, low, high, u, v, axis) if low[0] < high[0] and low[1] < high[1] else {1: [], -1: []} for m in (a, b)]
         for way in (1, -1):
             least = min(nearest[way], default=(0,))[0]
             alike = sorted((ray, face) for gap, ray, face in nearest[way] if gap < least + 0.005)  # one flat side meets many rays at once
@@ -187,6 +298,11 @@ def together(a, b):
                         at = [0.0] * 3
                         at[u], at[v], at[axis] = met[1:]
                         told["free"][axis, way] = met[0], at
+                best = told["free"][axis, way]
+                if met := edges_meet(edges[0][way], edges[1][-way], way, best and best[0] - 0.005):
+                    at = [0.0] * 3
+                    at[u], at[v], at[axis] = met[1:]
+                    told["free"][axis, way] = met[0], at
     return told
 
 
@@ -258,7 +374,8 @@ def draw(models, eye, window, cut=None, until=math.inf):
                     near[pixel], colour[pixel], normals[pixel] = away, shade, normal
         for pixel, depth in enumerate(inside):
             if depth:
-                near[pixel], colour[pixel], normals[pixel] = wall, CUT[m % 4], m
+                twice = near[pixel] == wall and isinstance(normals[pixel], int)
+                near[pixel], colour[pixel], normals[pixel] = wall, BOTH if twice else CUT[m % 4], -1 if twice else m
     jump, out = max(0.6, 3 * step), bytearray()
     for j in reversed(range(TILE)):
         for i in range(TILE):
@@ -325,7 +442,9 @@ def load(text):
     """The triangles of an STL or 3MF. FILE#2 is its second body, the largest first."""
     name, chosen, number = text.partition("#")
     path = Path(name).expanduser().resolve()
-    if path.suffix.lower() not in (".stl", ".3mf") or not path.is_file():
+    if not path.is_file():
+        raise ValueError(f"There is no {path}")
+    if path.suffix.lower() not in (".stl", ".3mf"):
         raise ValueError(f"{path} is not an STL or 3MF file")
     if path.suffix.lower() == ".3mf":
         from app import add  # its reader takes the shapes of a strange file and nothing else
@@ -470,12 +589,30 @@ def answer_fits(args):
     for name, found in ways.items():
         print(f"  {name}: " + (("nothing else met" if told["deepest"] else "nothing met") if not found else f"{found[0]:.2f} mm, then near {spot(found[1])}"))
     if all(ways.values()):
-        print("Something is in the way on all six sides, so it can't be put there straight: a part has to bend or turn, or it is locked in")
-    print(f"Rays up to {told['step']:.2f} mm apart: a touch narrower than {1.5 * told['step']:.2f} mm can be missed, and where two slanted edges cross the play can be a little less. These are the drawn shapes: how it gets into place, and how "
-          "much larger or smaller they print, is not in here. Compare the play with what `search` says for this kind of joint.")
+        print("Held on all six sides. Right for a part that clicks in or is locked, and then something has to bend or turn on the way: see --from")
+    print(f"Rays up to {told['step']:.2f} mm apart: a touch narrower than {1.5 * told['step']:.2f} mm can be missed. These are the drawn shapes: "
+          "how much larger or smaller they print, is not in here. Compare the play with what `search` says for this kind of joint.")
+    if args.way:
+        come = three(args.way, "--from")
+        if sum(map(bool, come)) != 1:
+            raise ValueError("--from is one straight way along X, Y or Z, such as --from=0,60,0. For a bent way run fits once for each straight piece")
+        axis = next(i for i in range(3) if come[i])
+        said = way_in(a, b, axis, come[axis])
+        print(f"Coming straight from {'+' if come[axis] > 0 else '-'}{'XYZ'[axis]}, {abs(come[axis]):g} mm away: " + ("nothing in the way" if not said else "it runs through the other part"))
+        for start, end, worst in said[:6]:
+            tried = []
+            for still in {worst, start + (end - start) / 3, end + (start - end) / 3}:  # where most rays hit need not be where it is deepest
+                moved = [tuple(p + (still * math.copysign(1, come[axis]) if k == axis else 0) for k, p in enumerate(point)) for point in a]
+                tried.append(together(moved, b)["deepest"])
+            deep = max(filter(None, tried), default=None, key=lambda d: d[0])
+            print(f"  from {start:.2f} to {end:.2f} mm before its place" + (f": about {deep[0]:.2f} mm deep along {'XYZ'[deep[2]]}, near {spot(deep[1])}" if deep else ""))
+        if said:
+            print("Fine only where something is meant to bend that far, such as a hook: then that depth is the --overlap for clip")
+    if args.near is not None:
+        at = three(args.near, "--near")
     if at:
         picture = keep(path, f"fits {path.stem} {other.stem}.png"[:80])
         print("\n".join(sheet([a, b], picture, list(enumerate(at[:2])), at)))
-        print(f"{one} is white, cut orange. {two} is blue. Open {picture}")
+        print(f"{one} is white, cut orange. {two} is blue{", red is both at once" if told["deepest"] else ""}. Open {picture}")
     if told["deepest"]:
         raise ValueError(f"{one} and {two} run into each other. Fine only where one is meant to be squeezed")

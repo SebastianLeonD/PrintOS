@@ -21,6 +21,39 @@ def tetra(*corners):
     return points if stl.volume(points) > 0 else [p for i in range(0, 12, 3) for p in reversed(points[i:i + 3])]
 
 
+def exact(a, b, axis, way):
+    """How far solid a can go before it touches b, both convex: a corner on a side, or an edge on an edge."""
+    def sides(t):
+        for i in range(0, len(t), 3):
+            p, q = [y - x for x, y in zip(t[i], t[i + 1])], [y - x for x, y in zip(t[i], t[i + 2])]
+            n = [p[k - 2] * q[k - 1] - p[k - 1] * q[k - 2] for k in range(3)]
+            yield n, math.sumprod(n, t[i])
+
+    def reach(corner, solid, way):
+        near, far = 0, math.inf
+        for n, d in sides(solid):
+            room, slope = d - math.sumprod(n, corner), n[axis] * way
+            if slope > 0:
+                far = min(far, room / slope)
+            elif slope < 0:
+                near = max(near, room / slope)
+            elif room < 0:
+                return math.inf
+        return near if near <= far else math.inf
+    u, v = (axis + 1) % 3, (axis + 2) % 3
+    found = [reach(p, b, way) for p in set(a)] + [reach(p, a, -way) for p in set(b)]
+    ends = [{tuple(sorted((t[i + j], t[i + (j + 1) % 3]))) for i in range(0, len(t), 3) for j in range(3)} for t in (a, b)]
+    for p, q in ends[0]:
+        for r, s in ends[1]:
+            if d := (q[u] - p[u]) * (s[v] - r[v]) - (q[v] - p[v]) * (s[u] - r[u]):
+                f = ((r[u] - p[u]) * (s[v] - r[v]) - (r[v] - p[v]) * (s[u] - r[u])) / d
+                g = ((r[u] - p[u]) * (q[v] - p[v]) - (r[v] - p[v]) * (q[u] - p[u])) / d
+                gap = (r[axis] + g * (s[axis] - r[axis]) - p[axis] - f * (q[axis] - p[axis])) * way
+                if 0 <= f <= 1 and 0 <= g <= 1 and gap >= 0:
+                    found.append(gap)
+    return min(found) if min(found) < math.inf else None
+
+
 def frame(hole, outer, height):
     """A plate with a square hole, made of four blocks that touch: their shared faces are no gap."""
     return (box((-outer, -hole), (-outer, outer), height) + box((hole, outer), (-outer, outer), height)
@@ -106,6 +139,44 @@ class Together(unittest.TestCase):
         block, wall = box((0, 1), (0, 1), (0, 1)), [(x + 10 * y, y, z) for x, y, z in box((1.2, 2), (0, 1), (0, 1))]
         self.assertAlmostEqual(look.together(block, wall)["free"][0, 1][0], 0.2, delta=0.01)
         self.assertAlmostEqual(look.together(wall, block)["free"][0, -1][0], 0.2, delta=0.01)
+
+    def test_where_two_edges_cross(self):
+        # Two roofs, ridges crossing at (0, 0) with 1 mm between them: no corner is near, and rays miss both ridges.
+        low = tetra((-9, 0, 0), (9, 0, 0), (0, -4, -20), (0, 4, -20))
+        high = tetra((0, -9, 1), (0, 9, 1), (-4, 0, 21), (4, 0, 21))
+        told = look.together(high, low)
+        self.assertAlmostEqual(told["free"][2, -1][0], 1, delta=0.01)
+        self.assertIsNone(told["free"][2, 1])
+        for value in told["free"][2, -1][1][:2]:
+            self.assertAlmostEqual(value, 0, delta=0.01)
+
+    def test_random_solids_never_get_more_play_than_they_have(self):
+        dice, compared = random.Random(4), 0
+        while compared < 40:
+            a, b = (tetra(*(tuple(dice.uniform(low, low + 8) for _ in range(3)) for _ in range(4))) for low in (0, 4))
+            if min(stl.volume(a), stl.volume(b)) < 4 or (told := look.together(a, b))["deepest"]:
+                continue
+            for (axis, way), got in told["free"].items():
+                wanted = exact(a, b, axis, way)
+                self.assertEqual(got is None, wanted is None)
+                if got:
+                    self.assertAlmostEqual(got[0], wanted, delta=0.05)
+                    compared += 1
+
+    def test_the_way_in(self):
+        # A bar with a 1 mm bump under it slides along X over a floor that has a 0.6 mm step from 20 to 22.
+        bar = box((0, 10), (0, 5), (1, 3)) + box((0, 2), (0, 5), (0, 1))
+        floor = box((-20, 40), (-1, 6), (-3, 0)) + box((20, 22), (-1, 6), (0, 0.6))
+        [(start, end, worst)] = look.way_in(bar, floor, 0, 30)
+        self.assertAlmostEqual(start, 22, delta=0.02)  # the bump reaches from 0 to 2: it leaves the step at 22 - 0
+        self.assertAlmostEqual(end, 18, delta=0.02)  # and meets it at 20 - 2
+        self.assertTrue(18 < worst < 22)
+        self.assertEqual(look.way_in(bar, floor, 0, 15), [])
+        self.assertEqual(look.way_in(bar, floor, 0, -15), [])
+        self.assertEqual(look.way_in(bar, floor, 2, 30), [])
+        [(start, end, _)] = look.way_in([(x - 30, y, z) for x, y, z in floor], bar, 0, 30)
+        self.assertAlmostEqual(start, 12, delta=0.02)
+        self.assertAlmostEqual(end, 8, delta=0.02)
 
     def test_sides_that_slide_along_each_other_are_no_obstacle(self):
         told = look.together(box((-4, 4), (-4, 4), (0, 6)), frame(4, 12, (0, 6)))
@@ -196,6 +267,14 @@ class Commands(Workbench):
         for line in ("No plastic in the same place", "+X: 0.20 mm", "-Y: 0.20 mm", "+Z: nothing met", "can be missed"):
             self.assertIn(line, said)
         self.assertNotIn("all six", said)
+        self.assertIn("Coming straight from +Z, 9 mm away: nothing in the way", self.say("fits", lid, tub, "--from=0,0,9"))
+        wide = self.put("wide.stl", box((-4, 4), (-4, 4), (0, 6)) + box((4, 5), (-1, 1), (7, 8)) + box((3, 4), (-1, 1), (6, 8)))
+        said = self.say("fits", wide, tub, "--from=0,0,-20")  # 1 mm of the nose is over the edge, from 1 above to 8 below
+        self.assertIn("from 8.0", said.replace("7.99", "8.0"))
+        self.assertIn("about 0.80 mm deep along X", said)
+        for way in ("0,0,0", "1,1,0", "x"):
+            self.assertIn("--from", self.say("fits", lid, tub, f"--from={way}", ok=False))
+        self.assertIn("cut at X 1.0", self.say("fits", lid, tub, "--near=1,2,3"))
         self.assertTrue((self.p / "view/fits lid tub.png").is_file())
         self.assertIn("INTO EACH OTHER: about 9.", self.say("fits", lid, tub, "--move=0.4,0,0", ok=False))  # 0.2 x 8 x 6 = 9.6
         self.assertIn("+X: 0.20 mm", self.say("fits", lid, tub, "--turn=0,0,90"))
@@ -224,7 +303,8 @@ class Commands(Workbench):
         self.assertNotIn("smaller", self.say("measure", self.put("one.stl", box((0, 2), (0, 2), (0, 2)))))
         for wrong in ("#0", "#x", "#99", "#"):
             self.assertIn("separate bodies", self.say("measure", f"{both}{wrong}", ok=False))
-        self.assertIn("not an STL", self.say("measure", self.p / "gone.stl", ok=False))
+        self.assertIn("There is no", self.say("measure", self.p / "gone.stl", ok=False))
+        self.assertIn("not an STL", self.say("measure", self.p / "project.json", ok=False))
 
     def test_openings_are_told(self):
         solid, other = box((0, 2), (0, 2), (0, 2)), self.put("other.stl", box((3, 5), (0, 2), (0, 2)))

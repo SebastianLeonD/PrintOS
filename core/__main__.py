@@ -237,7 +237,7 @@ def measure(config, source):
             points = stl.read(source / name)
             found, kind = stl.across(points, axis, size["at"]) if "at" in size else (stl.size(points)[axis], "whole model")
             line = f"{size['what']}: asked {size['mm']} mm, measured {found:.2f} mm along {size['along']} ({kind})"
-            line += "" if printed(source, config, size) else f", in {name}, which is not printed"
+            line += "" if printed(source, config, size) else f", in {name}, which is not one of the printed files"
             good = abs(found - size["mm"]) <= size.get("within", 0.1) + 1e-6
             if "at" in size and size.get("in") != kind:
                 good = False
@@ -417,7 +417,8 @@ def ready(project, config, target, reason):
     if target.suffix != ".3mf" or not target.parent.is_dir() or target.is_relative_to(project) or target.is_relative_to(ROOT):
         raise ValueError("Give a .3mf name in an existing folder outside the project and outside PrintOS, which is public")
     if not any(printed(folder / "source", config, size) for size in config.get("sizes", [])):
-        raise ValueError("Nobody wrote down a size of what is printed, so nothing shows that this is what was asked for. Put every size the owner "
+        raise ValueError("No size is measured in a file that is printed, so nothing shows that this is what was asked for. Point at least one at "
+                         f"{config['models'][0]}: sizes measured in other files don't count. Put every size the owner "
                          "named or that must fit under sizes in project.json, then slice again. See skills/design/SKILL.md")
     if problems:
         if not reason:
@@ -684,6 +685,8 @@ def arguments(argv):
     sub.add_argument("second", metavar="FILE", help="the part that stays")
     sub.add_argument("--turn", metavar="X,Y,Z", help="turn the first by these degrees about the origin, before it is moved")
     sub.add_argument("--move", metavar="X,Y,Z", help="move the first by this many mm, as --move=0,0,-3")
+    sub.add_argument("--from", dest="way", metavar="X,Y,Z", help="also follow its straight way in, from this far away, as --from=0,60,0")
+    sub.add_argument("--near", metavar="X,Y,Z", help="cut the picture here, such as through a hook, and not at the tightest place")
     sub = add("heat", "estimate whether a part gets hot enough to soften", project=False)
     sub.add_argument("material", help="PLA, PETG, or the softening temperature in C from the filament's data sheet")
     sub.add_argument("--watts", required=True, metavar="LOW,HIGH", help="heat given off inside the box or into the spot")
