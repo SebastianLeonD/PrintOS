@@ -64,7 +64,7 @@ def from_stl(path, title):
     return points
 
 
-def from_3mf(path, title):
+def from_3mf(path, title, places=False):
     """Each thing on its plates as triangles in mm, moved as the file says, and what has to be told about it."""
     left, files, items, helpers, told = UNPACKED, {}, [], set(), []
     main, unit, plates, triangles, steps, points, laid = "3D/3dmodel.model", None, 0, 0, 0, 0, 0
@@ -177,7 +177,7 @@ def from_3mf(path, title):
                 collect(file, number, by, out, number)
                 few((sum(map(len, models)) + len(out)) // 3, title)
                 if out:
-                    low = [min(p[i] for p in out) for i in range(3)]  # its place on the old plate means nothing here
+                    low = (0, 0, 0) if places else [min(p[i] for p in out) for i in range(3)]  # its place on the old plate means nothing here
                     models.append([tuple((v - w) * unit for v, w in zip(p, low)) for p in out])
     if not models:
         raise Refused(f"{title} holds no shape to print. A file with only print instructions can't be used: get the model itself")
@@ -191,9 +191,10 @@ def from_3mf(path, title):
     return models, told
 
 
-def read(path, title):
+def read(path, title, places=False):
+    """The models in a file, each standing at the origin, or with `places` where the file has them."""
     try:
-        models, told = from_3mf(path, title) if title.lower().endswith(".3mf") else ([from_stl(path, title)], [])
+        models, told = from_3mf(path, title, places) if title.lower().endswith(".3mf") else ([from_stl(path, title)], [])
         if not all(math.isfinite(v) for m in models for p in m for v in p):
             raise ValueError("not a number")
     except Refused:

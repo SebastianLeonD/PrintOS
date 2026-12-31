@@ -304,9 +304,9 @@ def save_look(folder, models):
         points = [stl.read(m) for m in models]
         if sum(map(len, points)) > 3 * 200_000:
             return ["No look.png: too many triangles to draw each time. Use look if you need it"]
-        return look.sheet(points, folder / "look.png")
+        return look.sheet(points, folder / "look.png", seconds=30)
     except Exception as exc:
-        return [f"No look.png: {type(exc).__name__} {exc}"]  # a picture is a convenience, never a reason to fail
+        return [f"No look.png: {exc or type(exc).__name__}. The slice does not depend on it"]  # a picture is a convenience, never a reason to fail
 
 
 def save_preview(folder):
@@ -350,10 +350,9 @@ def unsure(sizes):
 
 
 def summary(run):
-    facts = run.get("facts")
+    facts, choices = run.get("facts"), run.get("inputs", {}).get("choices", {})
     if not facts:
-        return []
-    choices = run["inputs"]["choices"]
+        return unsure(choices.get("sizes", []))
     used = run["inputs"]["profile"]
     lines = [f"{facts['minutes']} min, {facts['grams']} g, of which {facts['support_grams']} g is support",
              f"Longest line sticking out over nothing {facts['loose_mm']} mm, longest bridge {facts['bridge_mm']} mm, "

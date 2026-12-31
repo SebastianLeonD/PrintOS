@@ -2,6 +2,7 @@
 import math
 import re
 import struct
+import time
 import zlib
 from array import array
 from pathlib import Path
@@ -15,6 +16,7 @@ TILE = 480  # pixels
 WAYS = [(axis, way) for axis in range(3) for way in (1, -1)]
 COLOURS = [(236, 236, 230), (120, 178, 214), (178, 206, 128), (214, 170, 206)]
 CUT = [(232, 126, 48), (28, 92, 148), (86, 122, 30), (140, 60, 130)]
+PULL = 0.002  # mm. Corners are taken this much inside their own face, so that sides that slide along each other are no obstacle
 PAPER, INK = (255, 255, 255), (52, 60, 58)
 
 
@@ -67,9 +69,11 @@ def plastic(points, axis, grid):
     open_rays = 0
     for ray, hits in met.items():
         hits.sort()
-        depth, start, found = 0, None, []
+        depth, least, start, found = 0, 0, None, []
         for height, side in hits:
             before, depth = depth, depth - side
+            if height > hits[0][0] + 1e-4:
+                least = min(least, before)
             if before <= 0 < depth:
                 if found and height - found[-1][1] < 1e-4:
                     start = found.pop()[0]  # bodies that touch
@@ -77,7 +81,7 @@ def plastic(points, axis, grid):
                     start = height
             elif depth <= 0 < before:
                 found.append((start, height))
-        if depth:
+        if depth or least < 0:  # below nothing: the skin is inside out
             open_rays, found = open_rays + 1, []
         met[ray] = found
     return met, open_rays
@@ -85,6 +89,57 @@ def plastic(points, axis, grid):
 
 def box(points):
     return [min(v) for v in zip(*points)], [max(v) for v in zip(*points)]
+
+
+def facing(points, axis, side, low, high):
+    """The triangles that face up the axis (side 1) or down it, inside a rectangle across it: ((right, up, height) for each corner)."""
+    u, v, found = (axis + 1) % 3, (axis + 2) % 3, []
+    for p, q, r in zip(points[::3], points[1::3], points[2::3]):
+        if (max(p[u], q[u], r[u]) < low[0] or min(p[u], q[u], r[u]) > high[0] or max(p[v], q[v], r[v]) < low[1] or min(p[v], q[v], r[v]) > high[1]):
+            continue
+        a, b = [y - x for x, y in zip(p, q)], [y - x for x, y in zip(p, r)]
+        n = [a[k - 2] * b[k - 1] - a[k - 1] * b[k - 2] for k in range(3)]
+        if n[axis] * side > 0.01 * math.hypot(*n):  # less is a side wall, which only slides past
+            found.append(tuple((c[u], c[v], c[axis]) for c in (p, q, r)))
+    return found
+
+
+def corners_meet(movers, standing, way, best):
+    """Rays leave room between them, and beside a slope that room is worth more play than there is. So the corners of one
+    are held against the faces of the other: the first that is nearer than `best`, as (play, right, up, height), or None."""
+    if not movers or not standing:
+        return None
+    low = [min(c[k] for t in standing for c in t) for k in (0, 1)]
+    high = [max(c[k] for t in standing for c in t) for k in (0, 1)]
+    many = max(4, min(96, math.isqrt(len(standing))))
+    wide = [max(high[k] - low[k], 1e-6) / many for k in (0, 1)]
+    cells, found = {}, None
+    for p, q, r in standing:
+        area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1])
+        first = min(c[2] * way for c in (p, q, r))
+        i0, i1 = (int((f(p[0], q[0], r[0]) - low[0]) / wide[0]) for f in (min, max))
+        j0, j1 = (int((f(p[1], q[1], r[1]) - low[1]) / wide[1]) for f in (min, max))
+        for i in range(i0, i1 + 1):
+            for j in range(j0, j1 + 1):
+                cells.setdefault((i, j), []).append((first, p, q, r, area))
+    for near in cells.values():
+        near.sort(key=lambda t: t[0])
+    for corners in movers:
+        middle = [sum(c[k] for c in corners) / 3 for k in range(3)]
+        for c in corners:
+            far = math.dist(c, middle)
+            x, y, h = (a + (b - a) * min(1, PULL / far) for a, b in zip(c, middle)) if far else c
+            for first, p, q, r, area in cells.get((int((x - low[0]) // wide[0]), int((y - low[1]) // wide[1])), ()):
+                if best is not None and first - h * way >= best:
+                    break
+                s = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area
+                t = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area
+                if s >= 0 and t >= 0 and s + t <= 1:
+                    gap = (p[2] + s * (q[2] - p[2]) + t * (r[2] - p[2]) - h) * way
+                    if gap >= -TOUCH and (best is None or gap < best):
+                        best = max(0.0, gap)
+                        found = best, x, y, h
+    return found
 
 
 def together(a, b):
@@ -100,7 +155,7 @@ def together(a, b):
             told["step"] = max(told["step"], grid[2])
             (mine, bad), (other, worse) = plastic(a, axis, grid), plastic(b, axis, grid)
             if bad + worse > (len(mine) + len(other)) / 1000:
-                raise ValueError("A model is not closed, so plastic and air can't be told apart. Export it again as one closed solid")
+                raise ValueError("A model is not closed or is inside out, so plastic and air can't be told apart. Export it again as one closed solid")
 
             def place(ray, height):
                 at = [0.0] * 3
@@ -118,13 +173,20 @@ def together(a, b):
                         else:
                             way, gap, face = (1, b0 - a1, a1) if a0 + a1 < b0 + b1 else (-1, a0 - b1, a0)
                             nearest[way].append((max(0.0, gap), ray, face))
-            told["shared"] = max(told["shared"], shared * grid[2] ** 2)
             if deepest and (not told["deepest"] or deepest[0] < told["deepest"][0]):  # the shortest way through is how deep it is
-                told["deepest"] = *deepest, axis
+                told["deepest"], told["shared"] = (*deepest, axis), shared * grid[2] ** 2  # and there most rays go through
         for way in (1, -1):
             least = min(nearest[way], default=(0,))[0]
             alike = sorted((ray, face) for gap, ray, face in nearest[way] if gap < least + 0.005)  # one flat side meets many rays at once
             told["free"][axis, way] = (least, place(*alike[len(alike) // 2])) if alike else None
+            if low[0] < high[0] and low[1] < high[1]:
+                mine, other = facing(a, axis, way, low, high), facing(b, axis, -way, low, high)
+                for movers, standing, there in ((mine, other, way), (other, mine, -way)):
+                    best = told["free"][axis, way]
+                    if met := corners_meet(movers, standing, there, best and best[0] - 0.005):
+                        at = [0.0] * 3
+                        at[u], at[v], at[axis] = met[1:]
+                        told["free"][axis, way] = met[0], at
     return told
 
 
@@ -133,7 +195,7 @@ def lines(a, axis, at):
     u, v = (axis + 1) % 3, (axis + 2) % 3
     found, bad = plastic(a, axis, (at[u] + 1.37e-5, at[v] + 2.11e-5, 1.0, 1, 1))
     if bad:
-        raise ValueError(f"The model is not closed along {'XYZ'[axis]} there, so it can't be measured")
+        raise ValueError(f"The model is not closed, or is inside out, along {'XYZ'[axis]} there, so it can't be measured")
     return found.get(0, [])
 
 
@@ -159,15 +221,16 @@ def seen_from(points, turned, tilted):
     return [((x * ct + y * st) * ce + z * se, y * ct - x * st, z * ce - (x * ct + y * st) * se) for x, y, z in points]
 
 
-def draw(models, eye, window, cut=None):
+def draw(models, eye, window, cut=None, until=math.inf):
     """One square picture. `cut` is (axis, height, side) in the models' own mm: what lies on that side is left out."""
     turned, tilted = eye
     (left, low), wide = window
     step = wide / TILE
     grid = left + 0.3717 * step, low + 0.4331 * step, step, TILE, TILE
-    near, colour, facing = array("d", [-math.inf]) * TILE ** 2, [PAPER] * TILE ** 2, [None] * TILE ** 2
+    near, colour, normals = array("d", [-math.inf]) * TILE ** 2, [PAPER] * TILE ** 2, [None] * TILE ** 2
     light = seen_from([(0.35, -0.5, 0.79)], 0, 0)[0]
     for m, points in enumerate(models):
+        inside = bytearray(TILE ** 2)  # how much plastic the knife is in, for each pixel
         views = seen_from(points, turned, tilted)
         wall = math.inf
         if cut:  # looking square at the cut, it is one nearness for the whole picture
@@ -176,6 +239,8 @@ def draw(models, eye, window, cut=None):
         shades = {}
         for t, j, i, stop, h, rise, side in rows(views, 0, grid, backs=bool(cut)):
             if t not in shades:
+                if time.monotonic() > until:
+                    raise TimeoutError("drawing took too long")
                 a, b, c = points[t:t + 3]
                 p, q = [y - x for x, y in zip(a, b)], [y - x for x, y in zip(a, c)]
                 n = [p[k - 2] * q[k - 1] - p[k - 1] * q[k - 2] for k in range(3)]
@@ -187,16 +252,19 @@ def draw(models, eye, window, cut=None):
             for k in range(i, stop):
                 away = h + (k - i) * rise
                 pixel = j * TILE + k
-                if near[pixel] < away <= wall:
-                    near[pixel] = away
-                    # The back of a wall is only seen where the cut opened it.
-                    colour[pixel], facing[pixel] = (shade, normal) if side > 0 else (CUT[m % 4], m)
+                if away > wall:
+                    inside[pixel] = (inside[pixel] + side) % 256
+                elif near[pixel] < away and side > 0:
+                    near[pixel], colour[pixel], normals[pixel] = away, shade, normal
+        for pixel, depth in enumerate(inside):
+            if depth:
+                near[pixel], colour[pixel], normals[pixel] = wall, CUT[m % 4], m
     jump, out = max(0.6, 3 * step), bytearray()
     for j in reversed(range(TILE)):
         for i in range(TILE):
             pixel, ink = j * TILE + i, False
             for beside in ((pixel + 1) if i + 1 < TILE else pixel, (pixel + TILE) if j + 1 < TILE else pixel):
-                f, g = facing[pixel], facing[beside]
+                f, g = normals[pixel], normals[beside]
                 if f is not g and f != g:
                     ink = ink or not (isinstance(f, tuple) and isinstance(g, tuple) and sum(x * y for x, y in zip(f, g)) > 0.9)
                 if isinstance(f, tuple) and isinstance(g, tuple) and near[pixel] - near[beside] > jump * 4:
@@ -238,16 +306,16 @@ EYES = {0: (0, 0), 1: (-90, 0), 2: (-90, 90)}
 SIDE = {0: 1, 1: -1, 2: 1}
 
 
-def sheet(models, path, cuts=None, near=None):
+def sheet(models, path, cuts=None, near=None, seconds=math.inf):
     """Four pictures: from above, from below and behind, and two cuts, close by if a place is given. Returns what each shows."""
-    cuts = cuts or list(enumerate(middle(models)))
+    until, cuts = time.monotonic() + seconds, cuts or list(enumerate(middle(models)))
     views = [((-60, 30), None, "from the front right, above"), ((120, -30), None, "from behind, below")]
     for axis, height in cuts[:2]:
         views.append((EYES[axis], (axis, height, SIDE[axis]), f"cut at {'XYZ'[axis]} {height:.1f}, seen from {('+X', '-Y', '+Z')[axis]}"))
     tiles, said = [], []
     for where, (eye, cut, words) in zip(("top left", "top right", "bottom left", "bottom right"), views):
         window = square(models, eye, near if cut else None)
-        tiles.append(draw(models, eye, window, cut))
+        tiles.append(draw(models, eye, window, cut, until))
         said.append(f"{where}: {words}, {window[1]:.0f} mm wide")
     png(tiles, path)
     return said
@@ -255,16 +323,16 @@ def sheet(models, path, cuts=None, near=None):
 
 def load(text):
     """The triangles of an STL or 3MF. FILE#2 is its second body, the largest first."""
-    name, _, number = text.partition("#")
+    name, chosen, number = text.partition("#")
     path = Path(name).expanduser().resolve()
     if path.suffix.lower() not in (".stl", ".3mf") or not path.is_file():
         raise ValueError(f"{path} is not an STL or 3MF file")
     if path.suffix.lower() == ".3mf":
         from app import add  # its reader takes the shapes of a strange file and nothing else
-        points = [p for _, model in add.read(path, path.name)[0] for p in model]
+        points = [p for model in add.read(path, path.name, places=True)[0] for p in model]
     else:
         points = stl.read(path)
-    if number:
+    if chosen:
         found = largest_first(points)
         if not re.fullmatch(r"[1-9]\d*", number) or int(number) > len(found):
             raise ValueError(f"{path.name} has {len(found)} separate bodies, so there is no #{number}")
@@ -273,7 +341,26 @@ def load(text):
 
 
 def largest_first(points):
-    return sorted(stl.bodies(points), key=lambda b: -abs(stl.volume(b)))
+    """The separate lumps of plastic. Bodies that touch or overlap print as one, so they count as one."""
+    lumps = []
+    for body in stl.bodies(points):
+        own, apart = box(body), []
+        for lump in lumps:
+            other = box(lump)
+            beside = all(a <= d + 1e-4 and c <= b + 1e-4 for a, b, c, d in zip(*own, *other))
+            if beside and (told := together(body, lump)) and (told["deepest"] or any(w and w[0] < 1e-4 for w in told["free"].values())):
+                body = body + lump
+                own = box(body)
+            else:
+                apart.append(lump)
+        lumps = apart + [body]
+    return sorted(lumps, key=lambda b: -abs(stl.volume(b)))
+
+
+def warn(path, points):
+    if not stl.closed(points):
+        print(f"WARNING: {path.name} has openings between its triangles. Plastic and air can be told apart wrongly, so do not trust these numbers for a fit. "
+              "Export it again as one closed solid")
 
 
 def three(text, name):
@@ -281,7 +368,7 @@ def three(text, name):
         found = [float(v) for v in text.split(",")]
     except ValueError:
         found = []
-    if len(found) != 3 or not all(math.isfinite(v) and abs(v) < 1e4 for v in found):
+    if len(found) != 3 or not all(math.isfinite(v) and abs(v) < 1e6 for v in found):
         raise ValueError(f"{name} needs three numbers, such as {name}=0,-12.5,3")
     return found
 
@@ -300,7 +387,7 @@ def cuts_of(texts):
 
 def keep(path, name):
     """Where a picture goes: the view/ of the project the file belongs to, never inputs/ and never PrintOS itself."""
-    home = next((p / "view" for p in path.parents if (p / "project.json").is_file()), Path.home() / ".printos/drawings")
+    home = next((p / "view" for p in reversed(path.parents) if (p / "project.json").is_file()), Path.home() / ".printos/drawings")
     if home.resolve().is_relative_to(Path(__file__).resolve().parents[1]):
         raise ValueError("Keep designs outside the PrintOS folder, which is public")
     home.mkdir(parents=True, exist_ok=True)
@@ -331,8 +418,7 @@ def answer_measure(args):
     path, points = load(args.file)
     low, high = box(points)
     print(f"{path.name}: " + ", ".join(f"{n} {a:.2f} to {b:.2f} ({b - a:.2f} mm)" for n, a, b in zip("XYZ", low, high)))
-    if not stl.closed(points):
-        print("It has openings between its triangles, so plastic and air may be told apart wrongly")
+    warn(path, points)
     found = largest_first(points)
     if len(found) > 1:
         print(f"{len(found)} separate bodies, largest first:")
@@ -362,28 +448,30 @@ def answer_measure(args):
 
 def answer_fits(args):
     (path, a), (other, b) = load(args.first), load(args.second)
-    if args.turn:
+    if args.turn is not None:
         a = stl.rotate(a, three(args.turn, "--turn"))
-    if args.move:
+    if args.move is not None:
         a = [tuple(p + d for p, d in zip(point, three(args.move, "--move"))) for point in a]
     one, two = path.name + args.first.partition("#")[1] + args.first.partition("#")[2], other.name + "".join(args.second.partition("#")[1:])
+    warn(path, a)
+    warn(other, b)
     told = together(a, b)
     if not told["step"]:
         raise ValueError(f"{one} and {two} do not come beside each other anywhere. Export them in the places they have when put together, or use --move and --turn")
     ways = {f"{'+' if way > 0 else '-'}{'XYZ'[axis]}": told["free"][axis, way] for axis, way in WAYS}
     if told["deepest"]:
         deep, at, axis = told["deepest"]
-        print(f"INTO EACH OTHER: {told['shared']:.2f} mm3, {deep:.2f} mm deep along {'XYZ'[axis]}, near {spot(at)}")
+        print(f"INTO EACH OTHER: about {told['shared']:.2f} mm3, {deep:.2f} mm deep along {'XYZ'[axis]}, near {spot(at)}")
     else:
         # Where it rests there is nothing to see, so the smallest real gap is shown.
         at = min((w for w in ways.values() if w), default=(0, None), key=lambda w: (w[0] <= TOUCH, w[0]))[1]
         print("No plastic in the same place, as far as the rays saw")
     print(f"How far {one} can go straight each way before it touches {two}:")
     for name, found in ways.items():
-        print(f"  {name}: " + ("nothing met" if not found else f"{found[0]:.2f} mm, then near {spot(found[1])}"))
+        print(f"  {name}: " + (("nothing else met" if told["deepest"] else "nothing met") if not found else f"{found[0]:.2f} mm, then near {spot(found[1])}"))
     if all(ways.values()):
         print("Something is in the way on all six sides, so it can't be put there straight: a part has to bend or turn, or it is locked in")
-    print(f"Rays up to {told['step']:.2f} mm apart, so a narrower touch can be missed. These are the drawn shapes: how it gets into place, and how "
+    print(f"Rays up to {told['step']:.2f} mm apart: a touch narrower than {1.5 * told['step']:.2f} mm can be missed, and where two slanted edges cross the play can be a little less. These are the drawn shapes: how it gets into place, and how "
           "much larger or smaller they print, is not in here. Compare the play with what `search` says for this kind of joint.")
     if at:
         picture = keep(path, f"fits {path.stem} {other.stem}.png"[:80])

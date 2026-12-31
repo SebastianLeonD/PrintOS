@@ -11,6 +11,7 @@ from unittest import mock
 
 from core import __main__ as printos
 from core import look, stl
+from test_add import CUBE, ITEM, packed
 from test_project import Workbench, box
 
 
@@ -56,6 +57,10 @@ class Together(unittest.TestCase):
         for value, low, high in zip(at, (9, 0, 2), (10, 5, 7)):
             self.assertTrue(low < value < high)
 
+    def test_a_thin_overlap_has_the_right_volume(self):
+        told = look.together(box((0, 10), (0, 10), (0, 10)), box((9.96, 20), (0, 10), (0, 10)))
+        self.assertAlmostEqual(told["shared"], 4, delta=0.1)
+
     def test_a_slope(self):
         # A point 0.5 above a slope of 45 degrees: 0.5 down, and 0.5 sideways towards it.
         slope = [(x, y, z) for x, y, z in tetra((0, -20, 0), (0, 20, 0), (-20, 0, 0), (0, 0, 20))]
@@ -95,6 +100,31 @@ class Together(unittest.TestCase):
                 found, bad = look.plastic(shape, axis, grid)
                 self.assertEqual(bad, 0)
                 self.assertAlmostEqual(sum(b - a for runs in found.values() for a, b in runs) / 16 / stl.volume(shape), 1, delta=0.12)
+
+    def test_beside_a_slope_the_play_is_not_overstated(self):
+        # A wall whose near face is at x = 1.2 + 10 y: at the corner of the block 0.2 is left, and rays only see more.
+        block, wall = box((0, 1), (0, 1), (0, 1)), [(x + 10 * y, y, z) for x, y, z in box((1.2, 2), (0, 1), (0, 1))]
+        self.assertAlmostEqual(look.together(block, wall)["free"][0, 1][0], 0.2, delta=0.01)
+        self.assertAlmostEqual(look.together(wall, block)["free"][0, -1][0], 0.2, delta=0.01)
+
+    def test_sides_that_slide_along_each_other_are_no_obstacle(self):
+        told = look.together(box((-4, 4), (-4, 4), (0, 6)), frame(4, 12, (0, 6)))
+        self.assertEqual([told["free"][2, way] for way in (1, -1)], [None, None])
+        self.assertEqual([round(told["free"][0, way][0], 3) for way in (1, -1)], [0, 0])
+
+    def test_inside_out_is_refused(self):
+        solid = box((0, 2), (0, 2), (0, 2))
+        for other in (box((0.5, 1.5), (0.5, 1.5), (0.5, 1.5)), box((3, 5), (0, 2), (0, 2))):
+            with self.assertRaisesRegex(ValueError, "inside out"):
+                look.together(solid[::-1], other)
+
+    def test_blocks_that_overlap_or_touch_are_one_lump(self):
+        for start, lumps in ((2, 1), (3, 1), (3.1, 2)):
+            shape = box((0, 3), (0, 3), (0, 3)) + box((start, 6), (0, 3), (0, 3))
+            self.assertEqual(len(look.largest_first(shape)), lumps, start)
+        with mock.patch.object(look, "TILE", 40):  # and cut open there is no wall inside
+            cut = look.draw([box((0, 3), (0, 3), (0, 3)) + box((2, 5), (0, 3), (0, 3))], (0, 0), ([0.2, 0.2], 2.6), (0, 2.5, 1))
+        self.assertEqual({tuple(cut[i:i + 3]) for i in range(0, len(cut), 3)}, {look.CUT[0]})
 
     def test_flat_faces(self):
         self.assertEqual([look.levels(box((0, 40), (0, 20), (3, 13)), axis)[0] for axis in range(3)],
@@ -167,11 +197,12 @@ class Commands(Workbench):
             self.assertIn(line, said)
         self.assertNotIn("all six", said)
         self.assertTrue((self.p / "view/fits lid tub.png").is_file())
-        self.assertIn("INTO EACH OTHER: 9.", self.say("fits", lid, tub, "--move=0.4,0,0", ok=False))  # 0.2 x 8 x 6 = 9.6
+        self.assertIn("INTO EACH OTHER: about 9.", self.say("fits", lid, tub, "--move=0.4,0,0", ok=False))  # 0.2 x 8 x 6 = 9.6
         self.assertIn("+X: 0.20 mm", self.say("fits", lid, tub, "--turn=0,0,90"))
         self.assertIn("do not come beside", self.say("fits", lid, tub, "--move=50,50,50", ok=False))
         self.assertIn("three numbers", self.say("fits", lid, tub, "--move=1,2", ok=False))
         self.assertIn("three numbers", self.say("fits", lid, tub, "--move=1,2,nan", ok=False))
+        self.assertIn("three numbers", self.say("fits", lid, tub, "--move=", ok=False))
 
     def test_locked_in(self):
         ball, shell = self.put("ball.stl", box((1, 4), (1, 4), (1, 4))), self.put("shell.stl", box((-3, 8), (-3, 8), (-3, 8)) + box((0, 5), (0, 5), (0, 5), inside_out=True))
@@ -191,9 +222,23 @@ class Commands(Workbench):
         self.assertIn("and 2 smaller", self.say("measure", many))
         self.assertIn("and 2 more", self.say("measure", many, "--at=1,1,1"))
         self.assertNotIn("smaller", self.say("measure", self.put("one.stl", box((0, 2), (0, 2), (0, 2)))))
-        for wrong in ("#0", "#x", "#99"):
+        for wrong in ("#0", "#x", "#99", "#"):
             self.assertIn("separate bodies", self.say("measure", f"{both}{wrong}", ok=False))
         self.assertIn("not an STL", self.say("measure", self.p / "gone.stl", ok=False))
+
+    def test_openings_are_told(self):
+        solid, other = box((0, 2), (0, 2), (0, 2)), self.put("other.stl", box((3, 5), (0, 2), (0, 2)))
+        tube = self.put("tube.stl", solid[12:])  # both ends are missing, so rays along it meet nothing at all
+        self.assertIn("WARNING: tube.stl has openings", self.say("measure", tube))
+        self.assertIn("WARNING: tube.stl has openings", self.say("fits", tube, other))
+        self.assertNotIn("WARNING", self.say("measure", other))
+
+    def test_a_3mf_keeps_its_things_where_they_are(self):
+        item = '<item objectid="1" transform="1 0 0 0 1 0 0 0 1 20 0 0"/>'
+        (self.root / "two.3mf").write_bytes(packed(CUBE, ITEM + item))
+        said = self.say("measure", self.root / "two.3mf", "--at=5,5,5")
+        self.assertIn("plastic 0.00 to 10.00 (10.00), gap 10.00; plastic 20.00 to 30.00 (10.00)", said)
+        self.assertIn("2 separate bodies", said)
 
     def test_pictures(self):
         hollow = self.put("hollow.stl", box((0, 40), (0, 20), (0, 20)) + box((5, 35), (5, 15), (5, 15), inside_out=True))
@@ -222,6 +267,10 @@ class Commands(Workbench):
         self.run_("slice", "--why", "x")
         self.say("look", self.p / "inputs/a.stl")
         self.assertFalse(list((self.p / "inputs").glob("*.png")))
+        (self.p / "inputs/project.json").write_text("{}")  # someone else's, that came with a download
+        self.run_("slice", "--why", "x")
+        self.say("look", self.p / "inputs/a.stl")
+        self.assertFalse((self.p / "inputs/view").exists())
         self.run_("status")  # still current
         stl.write(self.root / "loose.stl", box((0, 9), (0, 9), (0, 9)))
         self.say("look", self.root / "loose.stl")
@@ -233,8 +282,11 @@ class Commands(Workbench):
         self.assertTrue((self.p / "runs/run-0001/look.png").read_bytes().startswith(b"\x89PNG"))
         with mock.patch.object(look, "sheet", side_effect=RuntimeError("no")):
             said = self.run_("slice", "--why", "x")
-        self.assertIn("No look.png: RuntimeError no", said)
+        self.assertIn("No look.png: no. The slice", said)
         self.assertIn("preview.png", said)
+        self.run_("ready", self.target)
+        with mock.patch.object(look.time, "monotonic", side_effect=iter(range(0, 10**9, 20)).__next__):
+            self.assertIn("No look.png: drawing took too long", self.run_("slice", "--why", "x"))
         self.run_("ready", self.target)
 
     def test_sizes_nobody_measured_are_told(self):
@@ -248,6 +300,9 @@ class Commands(Workbench):
             self.assertEqual(f"NOT MEASURED, {words}: neck (10 mm)" in said, unsure)
             self.assertEqual("NOT MEASURED" in self.page(), unsure)
             self.assertEqual("ask for a ruler" in self.run_("ready", self.target), unsure)
+        self.config(sizes=[size | {"from": "photo", "mm": 12}])
+        self.run_("slice", "--why", "a size that is wrong", ok=False)
+        self.assertIn("NOT MEASURED, read off a photo: neck (12 mm)", self.page())
         for wrong in ("Owner", "", None, ["guess"], 3):
             self.config(sizes=[size | {"from": wrong}])
             self.assertIn("sizes in project.json must be", self.run_("status", ok=False))
